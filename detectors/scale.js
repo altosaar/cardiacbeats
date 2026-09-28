@@ -18,3 +18,12 @@ export async function detectScaled(detector, bitmap) {
   small.close();
   return {face, scale, detectMs: end - inference, prepMs: inference - start};
 }
+
+// One inference on a blank frame, so the first real one is not slow
+export function warmUp(detector) {
+  const canvas = new OffscreenCanvas(WIDTH, WIDTH * 3 / 4);
+  canvas.getContext('2d').fillRect(0, 0, 1, 1);
+  const bitmap = canvas.transferToImageBitmap();
+  detector.detect(bitmap);
+  bitmap.close();
+}

@@ -75,7 +75,9 @@ export function assessTier2(run) {
   const check = (name, pass, value) => results.push({name, pass, value});
   const faces = events.filter(e => e.type === 'face' && e.detail.found);
   const bpms = events.filter(e => e.type === 'bpm');
-  const beats = events.filter(e => e.type === 'beat');
+  // Beats the engine flags unreliable (no spectral rate yet, or low SNR)
+  // are the ones a consumer holds; v0.1.0 emits no beats at all
+  const beats = events.filter(e => e.type === 'beat' && e.detail.reliable !== false);
 
   if (variant === 'noface') {
     check('face never found', faces.length === 0, `${faces.length} face events`);
@@ -89,9 +91,11 @@ export function assessTier2(run) {
     }
 
     // Shift the polygon by the fixture's motion at each ROI's capture time
-    const worst = Math.min(...faces.filter(e => e.detail.roi).map(e => {
+    // Every ROI rectangle (v0.1.0 reports one as `roi`)
+    const worst = Math.min(...faces.flatMap(e => {
       const s = Math.round(truth.motionPx * Math.sin(2 * Math.PI * MOTION_HZ * (e.detail.tCapture - truth.t0) / 1000));
-      return fractionInside(e.detail.roi, truth.skinPolygon.map(([x, y]) => [x + s, y + s]));
+      const poly = truth.skinPolygon.map(([x, y]) => [x + s, y + s]);
+      return (e.detail.rois || [e.detail.roi]).filter(Boolean).map(r => fractionInside(r, poly));
     }));
     check('ROI ≥ 95 % inside skin', worst >= 0.95, `worst ${(100 * worst).toFixed(1)} %`);
 
@@ -112,6 +116,8 @@ export function assessTier2(run) {
   const drops = snapshot.frame_drops?.value ?? 0;
   check('frame drops 0', drops === 0, `${drops.toFixed(1)} /min`);
   for (const b of checkBudgets(snapshot, budgets)) {
+    // A face that appears later is timed from its appearance, above
+    if (b.metric === 't_face_s' && truth?.appearsAt > truth?.t0) continue;
     check(`budget ${b.metric}.${b.stat} ${b.op} ${JSON.stringify(b.limit)}`, b.pass, +b.value.toFixed(3));
   }
   return results;

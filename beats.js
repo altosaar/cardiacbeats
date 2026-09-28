@@ -1,8 +1,9 @@
 // Streaming beat detection on the pulse signal, one sample at a time:
-// a 2nd-order Butterworth band-pass (0.7-4 Hz) and adaptive-threshold
+// a 2nd-order Butterworth band-pass (0.7-4 Hz: a 2nd-order high-pass and
+// a 2nd-order low-pass, four poles in all) and adaptive-threshold
 // peak picking with one-sample confirmation. Each beat is timed by the
-// phase of a cosine at the current rate fitted to the last period of the
-// filtered signal (a crest is too flat to time from three noisy samples),
+// phase of a cosine at the current rate fitted to the last 1.5 periods of
+// the filtered signal (a crest is too flat to time from three noisy samples),
 // minus the filter's phase at that rate. The next beat is predicted from a
 // straight line through the last five beats.
 //
@@ -18,53 +19,59 @@ const ENVELOPE_DECAY_S = 2;
 const THRESHOLD = 0.3;
 const IBI_TOLERANCE = 0.3;
 const PREDICT_BEATS = 5;
-const HISTORY_MS = 2000;
+const HISTORY_MS = 3000;
+const FIT_PERIODS = 1.5;
 const RETUNE = 0.02;
 
 export class BeatDetector {
   constructor() {
     this.fs = null;
-    this.rateHz = null;
-    this.beats = [];
-    this.ibis = [];
-    this.bpmIbi = null;
     this.reset();
   }
 
   // Start over: after a face loss, or when the signal jumps
   reset() {
-    this.x1 = this.x2 = this.y1 = this.y2 = 0;
+    this.state = [[0, 0, 0, 0], [0, 0, 0, 0]];
+    this.y1 = 0;
     this.offset = 0;
     this.last = null;
     this.env = 0;
     this.hist = [];
     this.tPrev = null;
+    this.rateHz = null;
     this.beats = [];
     this.ibis = [];
     this.bpmIbi = null;
   }
 
-  // Spectral rate in BPM; the phase correction uses it when set
+  // Spectral rate in BPM; the phase correction uses it when set. Beats
+  // timed before the first rate are off, so prediction starts over then.
   setRate(bpm) {
+    if (this.rateHz === null) {
+      this.beats = this.beats.slice(-1);
+      this.ibis = [];
+    }
     this.rateHz = bpm / 60;
   }
 
-  // Band-pass biquad (bilinear transform, prewarped at the centre):
-  // H(s) = (B s) / (s² + B s + ω0²), ω0 = √(lo·hi), B = hi − lo
+  // Butterworth biquads (Q = 1/√2, bilinear transform): a high-pass at
+  // LOW_HZ and a low-pass at HIGH_HZ; each section is [b0, b1, b2, a1, a2]
   design(fs) {
     this.fs = fs;
-    const w0 = 2 * Math.PI * Math.sqrt(LOW_HZ * HIGH_HZ) / fs;
-    const q = Math.sqrt(LOW_HZ * HIGH_HZ) / (HIGH_HZ - LOW_HZ);
-    const alpha = Math.sin(w0) / (2 * q), a0 = 1 + alpha;
-    this.b = [alpha / a0, 0, -alpha / a0];
-    this.a = [-2 * Math.cos(w0) / a0, (1 - alpha) / a0];
+    const section = (f, high) => {
+      const w0 = 2 * Math.PI * f / fs, alpha = Math.sin(w0) / Math.SQRT2, c = Math.cos(w0), a0 = 1 + alpha;
+      const b = high ? [(1 + c) / 2, -(1 + c), (1 + c) / 2] : [(1 - c) / 2, 1 - c, (1 - c) / 2];
+      return [...b.map(v => v / a0), -2 * c / a0, (1 - alpha) / a0];
+    };
+    this.sections = [section(LOW_HZ, true), section(HIGH_HZ, false)];
   }
 
-  // Phase of the filter at f Hz, in radians: arg H(e^jω), H = Σb z⁻ᵏ / Σa z⁻ᵏ
+  // Phase of the filter at f Hz, in radians: the sum of arg H(e^jω) over
+  // the sections, H = Σb z⁻ᵏ / Σa z⁻ᵏ
   phase(f) {
     const w = 2 * Math.PI * f / this.fs;
     const arg = ([c0, c1, c2]) => Math.atan2(-(c1 * Math.sin(w) + c2 * Math.sin(2 * w)), c0 + c1 * Math.cos(w) + c2 * Math.cos(2 * w));
-    return arg(this.b) - arg([1, ...this.a]);
+    return this.sections.reduce((sum, [b0, b1, b2, a1, a2]) => sum + arg([b0, b1, b2]) - arg([1, a1, a2]), 0);
   }
 
   push(t, value, rescan = false) {
@@ -81,10 +88,15 @@ export class BeatDetector {
     this.tPrev = t;
     if (!this.fs) return null;
 
-    const x = value - this.offset;
-    const y = this.b[0] * x + this.b[1] * this.x1 + this.b[2] * this.x2 - this.a[0] * this.y1 - this.a[1] * this.y2;
-    this.x2 = this.x1; this.x1 = x;
-    this.y2 = this.y1; this.y1 = y;
+    // Direct form I, one section after the other
+    let y = value - this.offset;
+    this.sections.forEach(([b0, b1, b2, a1, a2], k) => {
+      const s = this.state[k], x = y;
+      y = b0 * x + b1 * s[0] + b2 * s[1] - a1 * s[2] - a2 * s[3];
+      s[1] = s[0]; s[0] = x;
+      s[3] = s[2]; s[2] = y;
+    });
+    this.y1 = y;
     this.env = Math.max(Math.abs(y), this.env * Math.exp(-1 / (ENVELOPE_DECAY_S * this.fs)));
     this.hist.push([t, y]);
     while (this.hist[0][0] < t - HISTORY_MS) this.hist.shift();
@@ -104,10 +116,10 @@ export class BeatDetector {
   }
 
   // Crest nearest tb of a cosine at f Hz fitted (with an offset) to the
-  // last period of the filtered signal
+  // last 1.5 periods of the filtered signal
   crest(tb, f) {
     const w = 2 * Math.PI * f / 1000, period = 1000 / f;
-    const pts = this.hist.filter(([t]) => t >= this.hist.at(-1)[0] - period);
+    const pts = this.hist.filter(([t]) => t >= this.hist.at(-1)[0] - FIT_PERIODS * period);
     // Normal equations for y ≈ a cos(w(t−tb)) + b sin(w(t−tb)) + c
     const m = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], v = [0, 0, 0];
     for (const [t, y] of pts) {

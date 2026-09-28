@@ -13,7 +13,8 @@ export async function create() {
   const detector = await FaceDetector.createFromOptions(fileset, {
     baseOptions: {modelAssetPath: MODEL, delegate: 'CPU'},
     runningMode: 'IMAGE',
-    minDetectionConfidence: 0.5,
+    // Faces score 0.96 on the fixtures; blurred background can reach 0.57
+    minDetectionConfidence: 0.75,
   });
   return {
     name: 'blaze',

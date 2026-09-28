@@ -1,0 +1,341 @@
+{
+  "browser": "chrome",
+  "version": "153.0.8010.54",
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/153.0.0.0 Safari/537.36",
+  "crossOriginIsolated": true,
+  "commit": "b90379d",
+  "ref": "b90379d",
+  "fixture": "appears_at_5s",
+  "flags": "",
+  "seconds": 30,
+  "warmup": 10,
+  "date": "2026-09-28T22:55:52.884Z",
+  "snapshot": {
+    "capture_to_frame_ms": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 902
+    },
+    "sample_ms": {
+      "p50": 0.060178229134463385,
+      "p95": 0.12442271957920971,
+      "max": 0.24500000104308128,
+      "n": 902
+    },
+    "face_age_ms": {
+      "p50": 101.7432530421607,
+      "p95": 169.00349352716225,
+      "max": 186.40500000327665,
+      "n": 902
+    },
+    "dsp_ms": {
+      "p50": 0.07490479621539158,
+      "p95": 0.11041884609595319,
+      "max": 0.1900000013411045,
+      "n": 902
+    },
+    "capture_to_bpm_ms": {
+      "p50": 2.0583873131502064,
+      "p95": 2.61360569160533,
+      "max": 3.7950000005948823,
+      "n": 902
+    },
+    "snr_db": {
+      "p50": 20.50049937484358,
+      "p95": 24.038447777213218,
+      "max": 25.69571248863284,
+      "n": 902
+    },
+    "frame_task_ms": {
+      "p50": 0.3234086063267077,
+      "p95": 0.7460139878322135,
+      "max": 1.4900000020861626,
+      "n": 902
+    },
+    "render_ms": {
+      "p50": 0.060178229134463385,
+      "p95": 0.9012661758561694,
+      "max": 1.8900000005960464,
+      "n": 1925
+    },
+    "detect_ms": {
+      "p50": 5.5675544709145095,
+      "p95": 7.069316819308915,
+      "max": 9.269999999552965,
+      "n": 178
+    },
+    "detect_prep_ms": {
+      "p50": 0.07490479621539158,
+      "p95": 0.14020263473894473,
+      "max": 0.20000000298023224,
+      "n": 178
+    },
+    "beat_latency_ms": {
+      "p50": -14.045986170861914,
+      "p95": 7.731607693218015,
+      "max": 19.192010235696216,
+      "n": 36
+    },
+    "camera_hz": {
+      "value": 30.001230050432078
+    },
+    "estimate_hz": {
+      "value": 29.992039025886324
+    },
+    "detect_hz": {
+      "value": 5.859130343426912
+    },
+    "long_tasks_per_min": {
+      "value": 0,
+      "total": 0
+    },
+    "frame_drops": {
+      "value": 0,
+      "total": 0
+    },
+    "beat_late_count": {
+      "value": 0,
+      "total": 0
+    },
+    "t_first_frame_s": {
+      "value": 0.363445000000298
+    },
+    "t_face_s": {
+      "value": 0.04272500000149011
+    },
+    "t_first_bpm_s": {
+      "value": 6.042820000000298
+    },
+    "window_s": {
+      "value": 6.033089999999996
+    },
+    "sample_hz": {
+      "value": 30.001209993552244
+    },
+    "bpm_resolution": {
+      "value": 0.43947084951492543
+    },
+    "beat_pred_err_ms": {
+      "value": 11.851575058432537
+    },
+    "heap_mb": {
+      "value": 8.996759414672852
+    },
+    "download_kb": {
+      "value": 12655.017578125
+    },
+    "audio_out_ms": {
+      "value": 5.804988662131519
+    }
+  },
+  "fromLoad": {
+    "faceS": 0.941985,
+    "bpmS": 7.0295900000035765
+  },
+  "heap": {
+    "before": {
+      "jsMb": 3.5539016723632812,
+      "wasmMb": null
+    },
+    "after": {
+      "jsMb": 4.419292449951172,
+      "wasmMb": null
+    },
+    "jsGrowthMbPer10Min": 17.307815551757812,
+    "wasmGrowthMbPer10Min": null
+  },
+  "cpu": {
+    "busyPct": 2.4,
+    "top": [
+      {
+        "name": "(idle) :0",
+        "pct": 95.3
+      },
+      {
+        "name": "(program) :0",
+        "pct": 2.3
+      },
+      {
+        "name": "fit panel.js:40",
+        "pct": 0.3
+      },
+      {
+        "name": "(anonymous) :0",
+        "pct": 0.2
+      },
+      {
+        "name": "createImageBitmap :0",
+        "pct": 0.2
+      },
+      {
+        "name": "(garbage collector) :0",
+        "pct": 0.1
+      },
+      {
+        "name": "updateText panel.js:182",
+        "pct": 0.1
+      },
+      {
+        "name": "powerAt dsp.js:294",
+        "pct": 0.1
+      },
+      {
+        "name": "(anonymous) :7",
+        "pct": 0
+      },
+      {
+        "name": "linearRampToValueAtTime Tone.js:2",
+        "pct": 0
+      }
+    ]
+  },
+  "assertions": [
+    {
+      "name": "face within 1 s",
+      "pass": true,
+      "value": "-4639 ms"
+    },
+    {
+      "name": "ROI ≥ 95 % inside skin",
+      "pass": false,
+      "value": "worst 0.0 %"
+    },
+    {
+      "name": "BPM within 2 after window + 1 s",
+      "pass": true,
+      "value": "max error 0.68 over 993"
+    },
+    {
+      "name": "beat sd ≤ 50 ms after third beat",
+      "pass": true,
+      "value": "sd 8.7 ms, mean offset 19.1 ms, 41/43 matched, 0 false"
+    },
+    {
+      "name": "frame drops 0",
+      "pass": true,
+      "value": "0.0 /min"
+    },
+    {
+      "name": "budget camera_hz.value >= 29",
+      "pass": true,
+      "value": 30.001
+    },
+    {
+      "name": "budget frame_drops.value <= 0",
+      "pass": true,
+      "value": 0
+    },
+    {
+      "name": "budget capture_to_frame_ms.p95 <= 80",
+      "pass": true,
+      "value": 0
+    },
+    {
+      "name": "budget sample_ms.p95 <= 0.5",
+      "pass": true,
+      "value": 0.124
+    },
+    {
+      "name": "budget frame_task_ms.p95 <= 2",
+      "pass": true,
+      "value": 0.746
+    },
+    {
+      "name": "budget frame_task_ms.max <= 16",
+      "pass": true,
+      "value": 1.49
+    },
+    {
+      "name": "budget long_tasks_per_min.value <= 0",
+      "pass": true,
+      "value": 0
+    },
+    {
+      "name": "budget detect_ms.p95 <= 10",
+      "pass": true,
+      "value": 7.069
+    },
+    {
+      "name": "budget detect_hz.value >= 5",
+      "pass": true,
+      "value": 5.859
+    },
+    {
+      "name": "budget face_age_ms.p95 <= 250",
+      "pass": true,
+      "value": 169.003
+    },
+    {
+      "name": "budget dsp_ms.p95 <= 0.3",
+      "pass": true,
+      "value": 0.11
+    },
+    {
+      "name": "budget estimate_hz.value >= 29",
+      "pass": true,
+      "value": 29.992
+    },
+    {
+      "name": "budget capture_to_bpm_ms.p95 <= 50",
+      "pass": true,
+      "value": 2.614
+    },
+    {
+      "name": "budget beat_latency_ms.p95 <= 300",
+      "pass": true,
+      "value": 7.732
+    },
+    {
+      "name": "budget beat_pred_err_ms.value <= 60",
+      "pass": true,
+      "value": 11.852
+    },
+    {
+      "name": "budget window_s.value in [5.9,6.1]",
+      "pass": true,
+      "value": 6.033
+    },
+    {
+      "name": "budget sample_hz.value in [29.5,30.5]",
+      "pass": true,
+      "value": 30.001
+    },
+    {
+      "name": "budget bpm_resolution.value <= 0.5",
+      "pass": true,
+      "value": 0.439
+    },
+    {
+      "name": "budget render_ms.p95 <= 1",
+      "pass": true,
+      "value": 0.901
+    },
+    {
+      "name": "budget t_first_frame_s.value <= 2",
+      "pass": true,
+      "value": 0.363
+    },
+    {
+      "name": "budget t_face_s.value <= 1",
+      "pass": true,
+      "value": 0.043
+    },
+    {
+      "name": "budget t_first_bpm_s.value <= 6.5",
+      "pass": true,
+      "value": 6.043
+    },
+    {
+      "name": "js heap growth ≤ 1 MB / 10 min",
+      "pass": false,
+      "value": 17.31
+    }
+  ],
+  "counts": {
+    "bpm": 1021,
+    "beat": 41,
+    "face": 236
+  },
+  "errors": []
+}

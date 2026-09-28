@@ -2,7 +2,7 @@
 // fixture's expectations and the metric budgets.
 //
 // Usage: node test/harness.mjs [--browser chrome|chromium|firefox]
-//   [--fixture strong|weak|motion|appears_at_5s|noface|camera|tier1] [--flags detector=blaze,dsp=js]
+//   [--fixture strong|weak|motion|appears_at_5s|noface|camera|tier1|selftest] [--flags detector=blaze]
 //   [--seconds 60] [--warmup 10] [--budgets budgets/desktop.json|none]
 //   [--ref <git ref>] [--baseline results/baseline.json] [--write-baseline] [--headed]
 //   [--screenshot out.png]
@@ -11,15 +11,17 @@
 // same run works in every browser and for every version of the page. The
 // `camera` fixture instead feeds the .y4m export through Chrome's fake camera
 // to cover the real getUserMedia path. `tier1` runs the signal fixture
-// checks inside the browser and reports the output digest, which must
-// match Node's. Writes results/<date>-<browser>-<fixture>-<flags>.json
+// checks inside the browser and compares every output with Node's
+// (engines differ in the last bits of Math.cos and friends, so to 1e-9
+// relative, not byte for byte). `selftest` runs the page's SELFTEST (?selftest=1) and
+// reports its results. Writes results/<date>-<browser>-<fixture>-<flags>.json
 // and exits non-zero on any failed assertion, budget or regression.
 
 import {mkdtemp, mkdir, readFile, writeFile, rm, access, cp} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {tmpdir, platform, arch, cpus} from 'node:os';
 import {join, dirname, resolve} from 'node:path';
-import {fileURLToPath} from 'node:url';
+import {fileURLToPath, pathToFileURL} from 'node:url';
 import {chromium, firefox} from 'playwright';
 import {serve} from './serve.mjs';
 import {assessTier2, alignedGrid} from './tier2.js';
@@ -117,7 +119,7 @@ async function run(opts) {
     root = worktree;
   }
   const commit = git(['rev-parse', '--short', 'HEAD'], root) + (opts.ref ? '' : git(['status', '--porcelain']) ? '+dirty' : '');
-  const tier2 = !['camera', 'tier1'].includes(opts.fixture);
+  const tier2 = !['camera', 'tier1', 'selftest'].includes(opts.fixture);
   const camera = opts.fixture === 'camera';
   let y4m = null;
   if (opts.fixture === 'camera') {
@@ -145,14 +147,31 @@ async function run(opts) {
 
     const query = new URLSearchParams(opts.flags ? opts.flags.split(',').map(kv => kv.split('=')) : []);
     query.set('record', '1');
+    if (opts.fixture === 'selftest') query.set('selftest', '1');
     await page.goto(`http://localhost:${server.address().port}/?${query}`);
     if (opts.fixture === 'tier1') {
-      const {results, digest} = await page.evaluate(async () => {
+      const {results, digest, values} = await page.evaluate(async () => {
         const {runTier1, loadSignalFixtures} = await import('/test/tier1.js');
         return runTier1(await loadSignalFixtures());
       });
+      // Node runs the same checkout the browser loaded
+      const {runTier1} = await import(pathToFileURL(join(root, 'test', 'tier1.js')));
+      const {loadFixtures} = await import(pathToFileURL(join(root, 'test', 'tier1.mjs')));
+      const node = runTier1(await loadFixtures()).values;
+      const rel = values.length === node.length
+        ? Math.max(...node.map((v, i) => Math.abs(values[i] - v) / Math.max(Math.abs(v), 1e-300)))
+        : Infinity;
+      results.push({name: 'outputs match Node within 1e-9 (relative)', pass: rel <= 1e-9, value: `max ${rel.toExponential(2)} over ${values.length}`});
       return {browser: opts.browser, version: browser.version(), commit, fixture: 'tier1', flags: opts.flags,
         date: new Date().toISOString(), digest, snapshot: {}, heap: {}, assertions: results, counts: {}, errors};
+    }
+    if (opts.fixture === 'selftest') {
+      await page.waitForFunction(() => window.selfTestResult, null, {timeout: 120000});
+      const {results, metrics} = await page.evaluate(() => window.selfTestResult);
+      // --budgets none: correctness only (the page checks its own budgets)
+      const assertions = opts.budgets === 'none' ? results.filter(r => !r.name.startsWith('tier 2 budget')) : results;
+      return {browser: opts.browser, version: browser.version(), commit, fixture: 'selftest', flags: opts.flags,
+        date: new Date().toISOString(), snapshot: metrics, heap: {}, assertions, counts: {}, errors};
     }
     const start = await page.$('#start');
     if (start) await start.click();
@@ -255,19 +274,19 @@ async function run(opts) {
 
 function print(r) {
   const f = (v, d = 2) => v === undefined || v === null ? '' : Number(v).toFixed(d).padStart(9);
-  console.log(`\n=== ${r.browser} ${r.version} · ${r.fixture} · ${r.flags || 'default flags'} · ${r.commit} · ${r.seconds} s` +
-    `${r.crossOriginIsolated ? '' : ' · NOT cross-origin isolated'} ===`);
+  console.log(`\n=== ${r.browser} ${r.version} · ${r.fixture} · ${r.flags || 'default flags'} · ${r.commit}` +
+    `${r.seconds ? ` · ${r.seconds} s` : ''}${r.crossOriginIsolated === false ? ' · NOT cross-origin isolated' : ''} ===`);
   console.log(`${'metric'.padEnd(22)}${'p50'.padStart(9)}${'p95'.padStart(9)}${'max'.padStart(9)}${'value'.padStart(9)}`);
   for (const [name, s] of Object.entries(r.snapshot)) {
     console.log(name.padEnd(22) + f(s.p50) + f(s.p95) + f(s.max) + f(s.value));
   }
-  const {jsGrowthMbPer10Min: js, wasmGrowthMbPer10Min: wasm} = r.heap;
+  const {jsGrowthMbPer10Min: js = null, wasmGrowthMbPer10Min: wasm = null} = r.heap;
   if (r.digest) console.log(`output digest ${r.digest}`);
-  else console.log(`heap growth per 10 min: js ${js === null ? 'n/a' : js.toFixed(2) + ' MB'}, wasm ${wasm === null ? 'n/a' : wasm.toFixed(2) + ' MB'}`);
+  else if (r.fixture !== 'selftest') console.log(`heap growth per 10 min: js ${js === null ? 'n/a' : js.toFixed(2) + ' MB'}, wasm ${wasm === null ? 'n/a' : wasm.toFixed(2) + ' MB'}`);
   console.log(`events: ${JSON.stringify(r.counts)}`);
   if (r.fromLoad) console.log(`from page load: first face ${r.fromLoad.faceS?.toFixed(2)} s, first bpm ${r.fromLoad.bpmS?.toFixed(2)} s`);
   if (r.cpu) console.log(`main thread busy ${r.cpu.busyPct} %; top: ${r.cpu.top.slice(0, 4).map(t => `${t.name} ${t.pct} %`).join(', ')}`);
-  for (const a of r.assertions) console.log(`${a.pass ? 'PASS' : 'FAIL'}  ${a.name}  (${a.value})`);
+  for (const a of r.assertions) console.log(`${a.pass ? 'PASS' : a.known ? 'KNOWN' : 'FAIL'}  ${a.name}  (${a.value})`);
   if (r.errors.length) console.log('page errors:', r.errors.slice(0, 5));
 }
 
@@ -288,5 +307,5 @@ if (opts.writeBaseline) {
   await writeFile(path, JSON.stringify(base, null, 2) + '\n');
   console.log(`updated ${path}`);
 }
-const failed = result.assertions.filter(a => !a.pass).length + (result.errors.length ? 1 : 0);
+const failed = result.assertions.filter(a => !a.pass && !a.known).length + (result.errors.length ? 1 : 0);
 process.exit(failed ? 1 : 0);

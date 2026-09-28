@@ -13,7 +13,7 @@ import {Metrics, observeLongTasks, sampleMemory, downloadKb} from './metrics.js'
 import {frameClock, RoiSampler} from './capture.js';
 import {estimate, latestPulse} from './dsp.js';
 import {BeatDetector} from './beats.js';
-import {detectScaled} from './detectors/scale.js';
+import {detectScaled, warmUp} from './detectors/scale.js';
 
 const DETECT_INTERVAL_MS = 150;
 const FACE_TIMEOUT_MS = 1000;
@@ -25,7 +25,6 @@ const MIN_BEAT_GAP_MS = 250;
 const PREDICTION_ERRORS = 30;
 const AUDIO_CLOCK_MS = 1000;
 
-
 export const DEFAULT_FLAGS = {detector: 'auto', worker: true, method: 'green', compat: false};
 
 // Face detector in a module worker, or on the main thread (worker: false).
@@ -35,6 +34,7 @@ async function startDetector(name, inWorker) {
   if (!inWorker) {
     const {create} = await import(`./detectors/${name}.js`);
     const detector = await create();
+    warmUp(detector);
     return {
       name,
       downloadBytes: 0,
@@ -80,25 +80,27 @@ async function startAnyDetector(name, inWorker, log) {
   }
 }
 
-// Forehead ROI: above the eyes from BlazeFace keypoints, else the v0.1.0
-// geometry (x 30-70 %, y 10-25 % of the face box). Integer pixels inside
-// the frame.
-function foreheadRoi(face, width, height) {
-  let x0, y0, x1, y1;
-  if (face.keypoints) {
-    const [right, left] = face.keypoints;
-    const cx = (right.x + left.x) / 2, cy = (right.y + left.y) / 2;
-    const d = Math.hypot(left.x - right.x, left.y - right.y);
-    [x0, x1, y0, y1] = [cx - 0.45 * d, cx + 0.45 * d, cy - 0.9 * d, cy - 0.5 * d];
-  } else {
+// Skin ROIs. From BlazeFace keypoints: the forehead above the eyes and a
+// cheek below each eye (more pixels, less noise per sample). From a box
+// only: the v0.1.0 forehead (x 30-70 %, y 10-25 % of the box). Integer
+// pixels inside the frame; null if the forehead does not fit.
+function skinRois(face, width, height) {
+  const rect = (x0, x1, y0, y1) => {
+    [x0, x1] = [Math.max(0, Math.round(x0)), Math.min(width, Math.round(x1))];
+    [y0, y1] = [Math.max(0, Math.round(y0)), Math.min(height, Math.round(y1))];
+    return x1 - x0 < 2 || y1 - y0 < 2 ? null : {x: x0, y: y0, width: x1 - x0, height: y1 - y0};
+  };
+  if (!face.keypoints) {
     const b = face.box;
-    [x0, x1, y0, y1] = [b.x + 0.3 * b.width, b.x + 0.7 * b.width, b.y + 0.1 * b.height, b.y + 0.25 * b.height];
+    const forehead = rect(b.x + 0.3 * b.width, b.x + 0.7 * b.width, b.y + 0.1 * b.height, b.y + 0.25 * b.height);
+    return forehead && [forehead];
   }
-  x0 = Math.max(0, Math.round(x0));
-  y0 = Math.max(0, Math.round(y0));
-  x1 = Math.min(width, Math.round(x1));
-  y1 = Math.min(height, Math.round(y1));
-  return x1 - x0 < 2 || y1 - y0 < 2 ? null : {x: x0, y: y0, width: x1 - x0, height: y1 - y0};
+  const [right, left] = face.keypoints;
+  const cx = (right.x + left.x) / 2, cy = (right.y + left.y) / 2;
+  const d = Math.hypot(left.x - right.x, left.y - right.y);
+  const forehead = rect(cx - 0.45 * d, cx + 0.45 * d, cy - 0.9 * d, cy - 0.5 * d);
+  const cheeks = [right, left].map(e => rect(e.x - 0.25 * d, e.x + 0.25 * d, e.y + 0.35 * d, e.y + 0.75 * d));
+  return forehead && [forehead, ...cheeks.filter(Boolean)];
 }
 
 // Face geometry from detector pixels to video pixels
@@ -110,8 +112,8 @@ function scaleFace(face, s) {
   };
 }
 
-// True if the ROI moved or resized by more than ROI_MOVE of its width
-function moved(a, b) {
+// True if the forehead ROI moved or resized by more than ROI_MOVE of its width
+function moved([a], [b]) {
   const tol = ROI_MOVE * b.width;
   return Math.abs(a.x - b.x) > tol || Math.abs(a.y - b.y) > tol ||
     Math.abs(a.width - b.width) > tol || Math.abs(a.height - b.height) > tol;
@@ -171,7 +173,7 @@ export class HeartRateEngine extends EventTarget {
     this.wave = [];
     this.beats?.reset();
     this.reliable = false;
-    this.roi = null;
+    this.rois = null;
     this.roiChanged = false;
     this.faceCaptureTime = -Infinity;
   }
@@ -194,6 +196,30 @@ export class HeartRateEngine extends EventTarget {
       this.perf.set('download_kb', downloadKb(this.detector?.downloadBytes));
       if (this.audio) this.perf.set('audio_out_ms', ((this.audio.baseLatency || 0) + (this.audio.outputLatency || 0)) * 1000);
     }, HOUSEKEEPING_MS);
+  }
+
+  stop() {
+    this.running = false;
+    this.stopClock?.();
+    this.stopClock = null;
+    clearInterval(this.housekeeping);
+    this.stream?.getTracks().forEach(t => t.stop());
+    this.video.srcObject = null;
+    this.clear();
+  }
+
+  // Hot-swap stages; the signal buffer is kept
+  async setFlags(flags) {
+    const old = this.flags;
+    this.flags = {...old, ...flags};
+    this.log(`flags ${Object.entries(flags).map(([k, v]) => `${k}=${v}`).join(' ')}`);
+    if (this.flags.detector !== old.detector || this.flags.worker !== old.worker) {
+      const next = startAnyDetector(this.flags.detector, this.flags.worker, m => this.log(m));
+      const previous = this.detector;
+      this.detector = await next;
+      this.detectorReady = next;
+      previous?.close();
+    }
   }
 
   // Stop processing frames (the camera keeps running), and carry on
@@ -271,20 +297,20 @@ export class HeartRateEngine extends EventTarget {
     m.once('t_first_frame_s', (this.firstFrameTime - this.startTime) / 1000);
 
     this.maybeDetect(frame);
-    if (this.roi && performance.now() - this.faceCaptureTime > FACE_TIMEOUT_MS) {
+    if (this.rois && performance.now() - this.faceCaptureTime > FACE_TIMEOUT_MS) {
       this.clear();
       this.dispatchEvent(new CustomEvent('face', {detail: {found: false, tCapture: frame.captureTime}}));
     }
-    if (!this.roi) return this.frameDone(performance.now() - start);
+    if (!this.rois) return this.frameDone(performance.now() - start);
     // The sampler grabs this frame now; its pixels arrive a moment later
     const sampleStart = performance.now();
-    const pending = this.sampler.sample(this.video, this.roi);
+    const pending = this.sampler.sample(this.video, this.rois);
     const callbackMs = performance.now() - start;
     pending.then(rgb => {
       const resumed = performance.now();
       m.add('sample_ms', resumed - sampleStart);
       // Late or stale: out of order, or the face was lost meanwhile
-      if (!this.roi || frame.captureTime <= (this.t.at(-1) ?? -Infinity)) return this.frameDone(callbackMs);
+      if (!this.rois || frame.captureTime <= (this.t.at(-1) ?? -Infinity)) return this.frameDone(callbackMs);
       m.add('face_age_ms', resumed - this.faceCaptureTime);
       const rescan = this.push(frame.captureTime, rgb);
       this.estimate();
@@ -323,10 +349,10 @@ export class HeartRateEngine extends EventTarget {
     m.tick('detect_hz');
     if (!face || !this.running || captureTime < this.faceCaptureTime) return;
     face = scaleFace(face, scale);
-    const roi = foreheadRoi(face, this.video.videoWidth, this.video.videoHeight);
-    if (!roi) return;
-    if (!this.roi || moved(roi, this.roi)) {
-      this.roi = roi;
+    const rois = skinRois(face, this.video.videoWidth, this.video.videoHeight);
+    if (!rois) return;
+    if (!this.rois || moved(rois, this.rois)) {
+      this.rois = rois;
       this.roiChanged = true;
     }
     if (this.faceTime === undefined) {
@@ -335,7 +361,7 @@ export class HeartRateEngine extends EventTarget {
     }
     this.faceCaptureTime = captureTime;
     this.dispatchEvent(new CustomEvent('face', {detail: {
-      found: true, tCapture: captureTime, box: face.box, keypoints: face.keypoints, roi: this.roi,
+      found: true, tCapture: captureTime, box: face.box, keypoints: face.keypoints, rois: this.rois,
     }}));
   }
 
@@ -366,7 +392,8 @@ export class HeartRateEngine extends EventTarget {
     this.lastBeatEmit = now;
     const m = this.perf;
     m.add('beat_latency_ms', now - beat.tPeak);
-    if (beat.tPredicted) {
+    // Prediction error over reliable beats, as a consumer would schedule them
+    if (beat.tPredicted && this.reliable) {
       this.predictionErrors.push(beat.tPredicted - beat.tPeak);
       if (this.predictionErrors.length > PREDICTION_ERRORS) this.predictionErrors.shift();
       const e = this.predictionErrors, mean = e.reduce((a, b) => a + b, 0) / e.length;

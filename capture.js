@@ -36,41 +36,45 @@ const MAX_SIDE = 64;
 // Y'CbCr to R'G'B' for the matrices cameras report: [Kr, Kb]
 const MATRICES = {bt709: [0.2126, 0.0722], bt470bg: [0.299, 0.114], smpte170m: [0.299, 0.114]};
 
-// Mean RGB of a rectangle of the current video frame, reading only that
-// rectangle. With WebCodecs, VideoFrame.copyTo copies the rectangle's
-// planes (0.1 ms, against 1.5 ms for a canvas read of a camera frame in
-// Chrome), and the mean Y'CbCr converts to RGB exactly because the
-// conversion is affine. Elsewhere (Firefox for Android) the ROI is drawn
-// into a small canvas at native resolution, up to 64 x 64 px.
+// Mean RGB over rectangles of the current video frame, weighted by their
+// pixel counts, reading only those rectangles. With WebCodecs,
+// VideoFrame.copyTo copies each rectangle's planes (0.1 ms, against 1.5 ms
+// for a canvas read of a camera frame in Chrome), and the mean Y'CbCr
+// converts to RGB exactly because the conversion is affine. Elsewhere
+// (Firefox for Android) each rectangle is drawn into a small canvas at
+// native resolution, up to 64 x 64 px.
 export class RoiSampler {
   constructor() {
     this.webcodecs = typeof VideoFrame === 'function';
     this.canvas = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(1, 1) : document.createElement('canvas');
     this.ctx = this.canvas.getContext('2d', {willReadFrequently: true});
-    this.buffer = new Uint8Array(0);
+    this.buffers = [];
   }
 
-  async sample(video, roi) {
+  // The frame is taken synchronously; the pixels arrive a moment later
+  async sample(video, rois) {
     if (this.webcodecs) {
       try {
-        return await this.sampleFrame(video, roi);
+        return await this.sampleFrame(video, rois);
       } catch {
         this.webcodecs = false;
       }
     }
-    return this.sampleCanvas(video, roi);
+    return weighted(rois.map(roi => [this.sampleCanvas(video, roi), roi.width * roi.height]));
   }
 
-  async sampleFrame(video, roi) {
+  async sampleFrame(video, rois) {
     const frame = new VideoFrame(video);
     try {
-      // 4:2:0 planes need an even rectangle
-      const x = roi.x & ~1, y = roi.y & ~1;
-      const rect = {x, y, width: Math.max(2, (roi.x + roi.width - x) & ~1), height: Math.max(2, (roi.y + roi.height - y) & ~1)};
-      const size = frame.allocationSize({rect});
-      if (this.buffer.length < size) this.buffer = new Uint8Array(size);
-      const layout = await frame.copyTo(this.buffer, {rect});
-      return planeMeans(frame.format, this.buffer, layout, rect, frame.colorSpace);
+      return weighted(await Promise.all(rois.map(async (roi, k) => {
+        // 4:2:0 planes need an even rectangle
+        const x = roi.x & ~1, y = roi.y & ~1;
+        const rect = {x, y, width: Math.max(2, (roi.x + roi.width - x) & ~1), height: Math.max(2, (roi.y + roi.height - y) & ~1)};
+        const size = frame.allocationSize({rect});
+        if (!(this.buffers[k]?.length >= size)) this.buffers[k] = new Uint8Array(size);
+        const layout = await frame.copyTo(this.buffers[k], {rect});
+        return [planeMeans(frame.format, this.buffers[k], layout, rect, frame.colorSpace), rect.width * rect.height];
+      })));
     } finally {
       frame.close();
     }
@@ -94,6 +98,12 @@ export class RoiSampler {
     const n = d.length / 4;
     return [r / n, g / n, b / n];
   }
+}
+
+// Pixel-weighted mean of [rgb, pixels] pairs
+function weighted(parts) {
+  const total = parts.reduce((a, [, n]) => a + n, 0);
+  return [0, 1, 2].map(c => parts.reduce((a, [rgb, n]) => a + rgb[c] * n, 0) / total);
 }
 
 // Mean of plane p over w x h samples, every `step` bytes from `first`

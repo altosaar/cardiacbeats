@@ -1,0 +1,176 @@
+{
+  "browser": "chrome",
+  "version": "153.0.8010.54",
+  "commit": "b90379d",
+  "fixture": "tier1",
+  "flags": "",
+  "date": "2026-09-28T22:53:46.510Z",
+  "digest": "a2978015",
+  "snapshot": {},
+  "heap": {},
+  "assertions": [
+    {
+      "name": "compat changing_rate: detrended within 5e-4, same bin",
+      "pass": true,
+      "value": "max |Δ| 2.69e-4, bins identical"
+    },
+    {
+      "name": "new changing_rate: spectral within 3 BPM of rate 3 s earlier",
+      "pass": true,
+      "value": "max error 1.17"
+    },
+    {
+      "name": "new changing_rate: reliable",
+      "pass": true,
+      "value": "0 of 420 below 3 dB"
+    },
+    {
+      "name": "beats changing_rate: timing sd ≤ 50 ms, false or missed ≤ 2 %",
+      "pass": true,
+      "value": "sd 11.3 ms, mean 19.4 ms, 0 false, 0 missed of 20"
+    },
+    {
+      "name": "beats changing_rate: IBI rate within 3 BPM after 2 beats",
+      "pass": true,
+      "value": "max error 2.45 over 18"
+    },
+    {
+      "name": "compat irregular_ibi: detrended within 5e-4, same bin",
+      "pass": true,
+      "value": "max |Δ| 2.56e-4, bins identical"
+    },
+    {
+      "name": "new irregular_ibi: spectral within 3 BPM of mean rate",
+      "pass": true,
+      "value": "max error 2.57"
+    },
+    {
+      "name": "new irregular_ibi: reliable",
+      "pass": true,
+      "value": "0 of 420 below 3 dB"
+    },
+    {
+      "name": "beats irregular_ibi: timing sd ≤ 50 ms, false or missed ≤ 2 %",
+      "pass": true,
+      "value": "sd 42.2 ms, mean 7.2 ms, 0 false, 0 missed of 17"
+    },
+    {
+      "name": "beats irregular_ibi: IBI rate within 3 BPM after 2 beats",
+      "pass": false,
+      "value": "max error 5.85 over 15",
+      "known": "beat timing on ±10 % random intervals"
+    },
+    {
+      "name": "compat noise_only: detrended within 5e-4, same bin",
+      "pass": true,
+      "value": "max |Δ| 2.71e-4, bins identical"
+    },
+    {
+      "name": "new noise_only: unreliable on ≥ 95 %",
+      "pass": true,
+      "value": "100.0 %"
+    },
+    {
+      "name": "compat sine_055: detrended within 5e-4, same bin",
+      "pass": true,
+      "value": "max |Δ| 3.22e-4, bins identical"
+    },
+    {
+      "name": "new sine_055: mean BPM error ≤ 1.0",
+      "pass": true,
+      "value": "MAE 0.266, max 1.024 over 420"
+    },
+    {
+      "name": "new sine_055: reliable",
+      "pass": true,
+      "value": "0 of 420 below 3 dB"
+    },
+    {
+      "name": "beats sine_055: timing sd ≤ 50 ms, false or missed ≤ 2 %",
+      "pass": true,
+      "value": "sd 28.0 ms, mean 4.0 ms, 0 false, 0 missed of 13"
+    },
+    {
+      "name": "beats sine_055: prediction sd ≤ 60 ms",
+      "pass": true,
+      "value": "sd 16.5 ms, mean -4.7 ms over 8"
+    },
+    {
+      "name": "compat sine_072: detrended within 5e-4, same bin",
+      "pass": true,
+      "value": "max |Δ| 2.64e-4, bins identical"
+    },
+    {
+      "name": "new sine_072: mean BPM error ≤ 1.0",
+      "pass": true,
+      "value": "MAE 0.163, max 0.510 over 420"
+    },
+    {
+      "name": "new sine_072: reliable",
+      "pass": true,
+      "value": "0 of 420 below 3 dB"
+    },
+    {
+      "name": "beats sine_072: timing sd ≤ 50 ms, false or missed ≤ 2 %",
+      "pass": true,
+      "value": "sd 9.9 ms, mean 0.0 ms, 0 false, 0 missed of 17"
+    },
+    {
+      "name": "beats sine_072: prediction sd ≤ 60 ms",
+      "pass": true,
+      "value": "sd 15.7 ms, mean -1.1 ms over 12"
+    },
+    {
+      "name": "compat sine_100: detrended within 5e-4, same bin",
+      "pass": true,
+      "value": "max |Δ| 2.30e-4, bins identical"
+    },
+    {
+      "name": "new sine_100: mean BPM error ≤ 1.0",
+      "pass": true,
+      "value": "MAE 0.399, max 0.852 over 420"
+    },
+    {
+      "name": "new sine_100: reliable",
+      "pass": true,
+      "value": "0 of 420 below 3 dB"
+    },
+    {
+      "name": "beats sine_100: timing sd ≤ 50 ms, false or missed ≤ 2 %",
+      "pass": true,
+      "value": "sd 12.7 ms, mean 0.8 ms, 0 false, 0 missed of 23"
+    },
+    {
+      "name": "beats sine_100: prediction sd ≤ 60 ms",
+      "pass": true,
+      "value": "sd 16.2 ms, mean -1.4 ms over 18"
+    },
+    {
+      "name": "compat sine_150: detrended within 5e-4, same bin",
+      "pass": true,
+      "value": "max |Δ| 2.33e-4, bins identical"
+    },
+    {
+      "name": "new sine_150: mean BPM error ≤ 1.0",
+      "pass": true,
+      "value": "MAE 0.176, max 0.464 over 420"
+    },
+    {
+      "name": "new sine_150: reliable",
+      "pass": true,
+      "value": "0 of 420 below 3 dB"
+    },
+    {
+      "name": "beats sine_150: timing sd ≤ 50 ms, false or missed ≤ 2 %",
+      "pass": true,
+      "value": "sd 10.0 ms, mean 0.2 ms, 0 false, 0 missed of 35"
+    },
+    {
+      "name": "beats sine_150: prediction sd ≤ 60 ms",
+      "pass": true,
+      "value": "sd 15.3 ms, mean -0.2 ms over 30"
+    }
+  ],
+  "counts": {},
+  "errors": []
+}

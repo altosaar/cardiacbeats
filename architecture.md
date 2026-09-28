@@ -4,6 +4,10 @@ Handoff notes for speeding up cardiacbeats. This covers how the code works,
 where time and memory go (with measurements), and the constraints on
 changing it. Numbers are from tag `v0.1.0`.
 
+This describes v0.1.0, the baseline. For v2 (`cardiacbeats.js` and
+friends), see README.md and the ledger in spec.md; `profile/profile.mjs`
+became `test/harness.mjs`.
+
 ## Overview
 
 cardiacbeats estimates heart rate from webcam video using remote

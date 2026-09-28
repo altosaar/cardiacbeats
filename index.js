@@ -64,6 +64,7 @@ async function selfTest() {
   panel.selfTestButton.disabled = true;
   panel.log('self-test running (12 s)');
   const {results, metrics} = await hr.selfTest({budgets});
+  window.selfTestResult = {results, metrics};
   for (const r of results) panel.log(`${r.pass ? 'PASS' : r.known ? 'KNOWN' : 'FAIL'} ${r.name} (${r.value})`);
   const failed = results.filter(r => !r.pass && !r.known).length;
   panel.log(`self-test: ${results.length - failed} of ${results.length} passed`);

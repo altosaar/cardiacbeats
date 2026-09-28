@@ -21,6 +21,7 @@ jobs:
       - run: node test/verify-vendor.mjs
       - run: node test/tier1.mjs
       - run: node test/harness.mjs --browser ${{ matrix.browser }} --fixture tier1
+      - run: node test/harness.mjs --browser ${{ matrix.browser }} --fixture selftest --budgets none
       - run: node test/harness.mjs --browser ${{ matrix.browser }} --fixture strong --seconds 30 --budgets none --baseline results/baseline.json
       - run: node test/harness.mjs --browser ${{ matrix.browser }} --fixture noface --seconds 15 --budgets none
       - uses: actions/upload-artifact@v4

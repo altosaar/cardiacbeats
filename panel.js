@@ -237,7 +237,7 @@ export class Panel {
     const v = this.video;
     if (!this.face || !v?.videoWidth) return;
     const sx = this.overlay.width / v.videoWidth, sy = this.overlay.height / v.videoHeight;
-    for (const [r, w] of [[this.face.box, 2], [this.face.roi, 1]]) {
+    for (const [r, w] of [[this.face.box, 2], ...(this.face.rois || [this.face.roi]).map(r => [r, 1])]) {
       if (!r) continue;
       for (const [color, lw] of [[this.bg, w + 2], [this.fg, w]]) {
         ctx.strokeStyle = color;

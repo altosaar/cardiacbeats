@@ -159,5 +159,5 @@ export function runTier1(fixtures, {method = 'green'} = {}) {
       checkBeats(f, detected, check);
     }
   }
-  return {results, digest: digest(all)};
+  return {results, digest: digest(all), values: all};
 }
