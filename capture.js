@@ -30,3 +30,34 @@ export function frameClock(video, onFrame) {
   }
   return () => { stopped = true; };
 }
+
+const MAX_SIDE = 64;
+
+// Mean RGB of a rectangle of the video frame. The ROI is read at native
+// resolution, so the mean covers every pixel (as cv.mean under a mask
+// does); ROIs over 64 px on a side are downscaled with high-quality
+// smoothing first. Only the ROI is copied out, never the whole frame.
+export class RoiSampler {
+  constructor() {
+    this.canvas = typeof OffscreenCanvas === 'function' ? new OffscreenCanvas(1, 1) : document.createElement('canvas');
+    this.ctx = this.canvas.getContext('2d', {willReadFrequently: true});
+  }
+  sample(video, roi) {
+    const w = Math.max(1, Math.min(roi.width, MAX_SIDE)), h = Math.max(1, Math.min(roi.height, MAX_SIDE));
+    if (this.canvas.width !== w || this.canvas.height !== h) {
+      this.canvas.width = w;
+      this.canvas.height = h;
+      this.ctx.imageSmoothingQuality = 'high';
+    }
+    this.ctx.drawImage(video, roi.x, roi.y, roi.width, roi.height, 0, 0, w, h);
+    const d = this.ctx.getImageData(0, 0, w, h).data;
+    let r = 0, g = 0, b = 0;
+    for (let i = 0; i < d.length; i += 4) {
+      r += d[i];
+      g += d[i + 1];
+      b += d[i + 2];
+    }
+    const n = d.length / 4;
+    return [r / n, g / n, b / n];
+  }
+}

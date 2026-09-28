@@ -12,7 +12,7 @@ const MIN_DISTANCE = 10;
 const LONG_TASK_MS = 50;
 
 import {Metrics, observeLongTasks, sampleMemory, downloadKb} from './metrics.js';
-import {frameClock} from './capture.js';
+import {frameClock, RoiSampler} from './capture.js';
 
 // Simple rPPG implementation in JavaScript
 // - Code could be improved given better documentation available for opencv.js
@@ -28,7 +28,8 @@ export class Heartbeat extends EventTarget {
     this.windowSize = windowSize;
     this.rppgInterval = rppgInterval;
     this.bpmHistory = [];
-    // capture: 'interval' (v0.1.0 timers) or 'rvfc' (one sample per camera frame)
+    // capture: 'interval' (v0.1.0 timers), 'rvfc' (one sample per camera
+    // frame) or 'roi' (rvfc, reading only the ROI except when detecting)
     // render: 'imshow' (v0.1.0 composited canvas) or 'overlay' (the page draws)
     this.options = {capture: 'interval', render: 'imshow', ...options};
     // Realtime measurements, all times in ms from performance.now()
@@ -118,6 +119,7 @@ export class Heartbeat extends EventTarget {
       this.frameGray = new cv.Mat(this.webcamVideoElement.height, this.webcamVideoElement.width, cv.CV_8UC1);
       this.overlayMask = new cv.Mat(this.webcamVideoElement.height, this.webcamVideoElement.width, cv.CV_8UC1);
       this.cap = new cv.VideoCapture(this.webcamVideoElement);
+      this.sampler = new RoiSampler();
       // Set variables
       this.signal = []; // 120 x 3 raw rgb values
       this.timestamps = []; // 120 x 1 timestamps
@@ -157,19 +159,23 @@ export class Heartbeat extends EventTarget {
       if (!this.frameGray.empty()) {
         this.frameGray.copyTo(this.lastFrameGray); // Save last frame
       }
+      let roiOnly = this.options.capture === 'roi';
+      let time = frame ? frame.captureTime : Date.now()
+      let detectDue = !this.faceValid || time - this.lastScanTime >= RESCAN_INTERVAL;
       let sampleStart = performance.now();
-      this.cap.read(this.frameRGB); // Save current frame
+      if (!roiOnly || detectDue) {
+        this.cap.read(this.frameRGB); // Save current frame
+        cv.cvtColor(this.frameRGB, this.frameGray, cv.COLOR_RGBA2GRAY);
+      }
       let readTime = performance.now();
+      let sampleMs = roiOnly ? 0 : readTime - sampleStart;
       // Best available time the frame was captured
       let frameTime = this.lastFrame?.captureTime ?? readTime;
       if (!frame) {
         if (this.lastFrame && this.lastFrame === this.lastProcessedFrame) m.count('duplicate_samples');
         this.lastProcessedFrame = this.lastFrame;
       }
-      let time = frame ? frame.captureTime : Date.now()
       let rescanFlag = false;
-      cv.cvtColor(this.frameRGB, this.frameGray, cv.COLOR_RGBA2GRAY);
-      let sampleMs = performance.now() - sampleStart;
       // Need to find the face
       if (!this.faceValid) {
         this.lastScanTime = time;
@@ -195,13 +201,20 @@ export class Heartbeat extends EventTarget {
           this.timestamps.shift();
           this.rescan.shift();
         }
-        // Get mask
         let meanStart = performance.now();
-        let mask = this.makeMask(this.frameGray, this.face);
-        // New values
-        let means = cv.mean(this.frameRGB, mask);
-        mask.delete();
-        sampleMs += performance.now() - meanStart;
+        let means;
+        if (roiOnly) {
+          means = this.sampler.sample(this.webcamVideoElement, this.roiRect(this.face));
+          sampleMs += performance.now() - meanStart;
+          if (detectDue) this.checkRoiMean(means);
+        } else {
+          // Get mask
+          let mask = this.makeMask(this.frameGray, this.face);
+          // New values
+          means = cv.mean(this.frameRGB, mask);
+          mask.delete();
+          sampleMs += performance.now() - meanStart;
+        }
         // Add new values to raw signal buffer
         this.signal.push(means.slice(0, 3));
         this.timestamps.push(time);
@@ -254,11 +267,19 @@ export class Heartbeat extends EventTarget {
     }
     faces.delete();
   }
-  // Forehead ROI of a face box, as drawn by makeMask
+  // Forehead ROI of a face box: the pixels makeMask fills (corners inclusive)
   roiRect(face) {
     let x = Math.round(face.x + 0.3 * face.width), y = Math.round(face.y + 0.1 * face.height);
-    return {x, y, width: Math.round(face.x + 0.7 * face.width) - x,
-      height: Math.round(face.y + 0.25 * face.height) - y};
+    return {x, y, width: Math.round(face.x + 0.7 * face.width) - x + 1,
+      height: Math.round(face.y + 0.25 * face.height) - y + 1};
+  }
+  // Largest channel difference, in %, between the ROI sampler's mean and the
+  // full-frame masked mean on a frame read for detection
+  checkRoiMean(means) {
+    let mask = this.makeMask(this.frameGray, this.face);
+    let full = cv.mean(this.frameRGB, mask);
+    mask.delete();
+    this.perf.add('roi_mean_err_pct', Math.max(...[0, 1, 2].map(c => Math.abs(means[c] - full[c]) / full[c] * 100)));
   }
   // Make ROI mask from face
   makeMask(frameGray, face) {
