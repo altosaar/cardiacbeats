@@ -8,6 +8,9 @@ const params = new URLSearchParams(location.search);
 const flags = {
   capture: params.get('capture') || 'interval',
   render: params.get('render') || 'imshow',
+  dsp: params.get('dsp') || 'opencv',
+  compat: params.get('compat') === '1',
+  detector: params.get('detector') || 'haar',
 };
 
 // Load opencv when needed

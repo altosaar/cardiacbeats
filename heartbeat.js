@@ -1,4 +1,6 @@
 const RESCAN_INTERVAL = 1000;
+const SMALL_RESCAN_INTERVAL = 200;
+const SMALL_WIDTH = 160;
 const DEFAULT_FPS = 30;
 const LOW_BPM = 42;
 const HIGH_BPM = 240;
@@ -13,6 +15,7 @@ const LONG_TASK_MS = 50;
 
 import {Metrics, observeLongTasks, sampleMemory, downloadKb} from './metrics.js';
 import {frameClock, RoiSampler} from './capture.js';
+import {estimate} from './dsp.js';
 
 // Simple rPPG implementation in JavaScript
 // - Code could be improved given better documentation available for opencv.js
@@ -31,7 +34,12 @@ export class Heartbeat extends EventTarget {
     // capture: 'interval' (v0.1.0 timers), 'rvfc' (one sample per camera
     // frame) or 'roi' (rvfc, reading only the ROI except when detecting)
     // render: 'imshow' (v0.1.0 composited canvas) or 'overlay' (the page draws)
-    this.options = {capture: 'interval', render: 'imshow', ...options};
+    // dsp: 'opencv' (v0.1.0 rppg on a timer) or 'js' (dsp.js on every sample;
+    //   compat: true for the v0.1.0-equivalent mode)
+    // detector: 'haar' (v0.1.0: full frame, 1 Hz) or 'haar-small' (160 px
+    //   wide with a minimum face size, 5 Hz)
+    this.options = {capture: 'interval', render: 'imshow', dsp: 'opencv', compat: false, detector: 'haar', ...options};
+    this.rescanInterval = this.options.detector === 'haar-small' ? SMALL_RESCAN_INTERVAL : RESCAN_INTERVAL;
     // Realtime measurements, all times in ms from performance.now()
     this.perf = new Metrics({keepAll: options.keepAll});
   }
@@ -143,7 +151,7 @@ export class Heartbeat extends EventTarget {
           this.processFrame(frame);
         });
       }
-      this.rppgTimer = setInterval(this.rppg.bind(this), this.rppgInterval);
+      if (this.options.dsp === 'opencv') this.rppgTimer = setInterval(this.rppg.bind(this), this.rppgInterval);
       this.housekeepingTimer = setInterval(this.housekeeping.bind(this), 1000);
     } catch (e) {
       console.log(e);
@@ -161,7 +169,7 @@ export class Heartbeat extends EventTarget {
       }
       let roiOnly = this.options.capture === 'roi';
       let time = frame ? frame.captureTime : Date.now()
-      let detectDue = !this.faceValid || time - this.lastScanTime >= RESCAN_INTERVAL;
+      let detectDue = !this.faceValid || time - this.lastScanTime >= this.rescanInterval;
       let sampleStart = performance.now();
       if (!roiOnly || detectDue) {
         this.cap.read(this.frameRGB); // Save current frame
@@ -182,10 +190,11 @@ export class Heartbeat extends EventTarget {
         this.detectFace(this.frameGray);
       }
       // Scheduled face rescan
-      else if (time - this.lastScanTime >= RESCAN_INTERVAL) {
+      else if (time - this.lastScanTime >= this.rescanInterval) {
         this.lastScanTime = time
-        this.detectFace(this.frameGray);
-        rescanFlag = true;
+        let moved = this.detectFace(this.frameGray);
+        // v0.1.0 flags every rescan; at 5 Hz only a moved box is a step
+        rescanFlag = this.options.detector === 'haar' || moved;
       }
       // Track face
       else {
@@ -220,6 +229,7 @@ export class Heartbeat extends EventTarget {
         this.timestamps.push(time);
         this.rescan.push(rescanFlag);
         this.lastSampleTime = frameTime;
+        if (this.options.dsp === 'js') this.estimateJs();
       }
       if (this.options.render === 'imshow') {
         // Draw face
@@ -243,15 +253,30 @@ export class Heartbeat extends EventTarget {
       console.log(e);
     }
   }
-  // Run face classifier
+  // Run face classifier; returns true if the face box changed
   detectFace(gray) {
     let detectStart = performance.now();
     let faces = new cv.RectVector();
-    this.classifier.detectMultiScale(gray, faces, 1.1, 3, 0);
+    let scale = 1;
+    if (this.options.detector === 'haar-small') {
+      scale = gray.cols / SMALL_WIDTH;
+      let small = new cv.Mat();
+      cv.resize(gray, small, new cv.Size(SMALL_WIDTH, Math.round(gray.rows / scale)), 0, 0, cv.INTER_AREA);
+      let minSide = Math.round(REL_MIN_FACE_SIZE * Math.min(small.rows, small.cols));
+      this.classifier.detectMultiScale(small, faces, 1.1, 3, 0, new cv.Size(minSide, minSide));
+      small.delete();
+    } else {
+      this.classifier.detectMultiScale(gray, faces, 1.1, 3, 0);
+    }
     this.perf.add('detect_ms', performance.now() - detectStart);
     this.perf.tick('detect_hz');
+    let changed = false;
     if (faces.size() > 0) {
-      this.face = faces.get(0);
+      let f = faces.get(0);
+      let face = new cv.Rect(Math.round(f.x * scale), Math.round(f.y * scale),
+        Math.round(f.width * scale), Math.round(f.height * scale));
+      changed = !this.faceValid || ['x', 'y', 'width', 'height'].some(k => face[k] !== this.face[k]);
+      this.face = face;
       if (!this.faceValid) this.faceTime = performance.now();
       this.faceCaptureTime = this.lastFrame?.captureTime ?? detectStart;
       this.faceValid = true;
@@ -266,6 +291,7 @@ export class Heartbeat extends EventTarget {
       this.invalidateFace();
     }
     faces.delete();
+    return changed;
   }
   // Forehead ROI of a face box: the pixels makeMask fills (corners inclusive)
   roiRect(face) {
@@ -383,10 +409,7 @@ export class Heartbeat extends EventTarget {
     // Update fps
     let fps = this.getFps(this.timestamps);
     // If valid signal is large enough: estimate
-    let full = this.options.capture === 'interval'
-      ? this.signal.length >= this.targetFps * this.windowSize
-      : this.timestamps[this.timestamps.length-1] - this.timestamps[0] >= this.windowSize * MSEC_PER_SEC;
-    if (full) {
+    if (this.windowFull()) {
       // Work with cv.Mat from here
       let signal = cv.matFromArray(this.signal.length, 1, cv.CV_32FC3,
         [].concat.apply([], this.signal));
@@ -458,6 +481,34 @@ export class Heartbeat extends EventTarget {
     }
   }
 
+  // Enough signal for an estimate: 181 samples, or 6 s when frame-clocked
+  windowFull() {
+    return this.options.capture === 'interval'
+      ? this.signal.length >= this.targetFps * this.windowSize
+      : this.timestamps[this.timestamps.length-1] - this.timestamps[0] >= this.windowSize * MSEC_PER_SEC;
+  }
+  // Estimate with dsp.js on the current window
+  estimateJs() {
+    if (!this.windowFull()) return;
+    let start = performance.now();
+    let out = estimate(this.timestamps, this.signal, this.rescan, {compat: this.options.compat});
+    let m = this.perf;
+    let end = performance.now();
+    m.add('dsp_ms', end - start);
+    m.tick('estimate_hz', end);
+    m.add('capture_to_bpm_ms', end - this.lastSampleTime);
+    m.set('window_s', out.windowS);
+    m.set('sample_hz', (this.timestamps.length - 1) / out.windowS);
+    m.set('bpm_resolution', out.binBpm);
+    m.add('snr_db', out.snrDb);
+    m.once('t_first_bpm_s', (end - this.faceTime) / MSEC_PER_SEC);
+    this.dispatchEvent(new CustomEvent('bpm', {detail: {
+      bpm: out.bpm, bpmIbi: null, snrDb: out.snrDb, reliable: this.options.compat || out.snrDb >= 3,
+      tCapture: this.lastSampleTime, tEmit: end, windowS: out.windowS,
+      wave: {t0: this.lastSampleTime - out.windowS * MSEC_PER_SEC, t1: this.lastSampleTime, y: out.wave},
+      spectrum: out.spectrum,
+    }}));
+  }
   calculateRMSSD(bpmArray) {
     if (bpmArray.length < 2) return 0;
     let squaredDiffs = [];

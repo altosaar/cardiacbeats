@@ -1,22 +1,21 @@
-// Tier-1 signal fixtures under Node.
-//
-// Reference mode: the working tree's OpenCV estimator (heartbeat.js rppg)
+// Tier-1 signal fixtures under Node: the shared checks in tier1.js, plus,
+// while heartbeat.js exists, the OpenCV reference: the working tree's rppg
 // must reproduce the v0.1.0 goldens exactly (at their stored 7 significant
 // digits) without growing the wasm heap.
 //
 // Usage: node test/tier1.mjs
 
-import {readFile, readdir, access} from 'node:fs/promises';
+import {readFile, access} from 'node:fs/promises';
 import {join, dirname} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
 import {loadOpenCv} from './load-opencv.mjs';
+import {runTier1, loadSignalFixtures} from './tier1.js';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const FIXTURES = join(ROOT, 'test', 'fixtures', 'signal');
 
-export async function loadFixtures() {
-  const names = (await readdir(FIXTURES)).filter(f => f.endsWith('.json')).sort();
-  return Promise.all(names.map(async f => JSON.parse(await readFile(join(FIXTURES, f), 'utf8'))));
+export function loadFixtures() {
+  return loadSignalFixtures(async name => JSON.parse(await readFile(join(FIXTURES, `${name}.json`), 'utf8')));
 }
 
 // Window of a fixture as the estimators see it
@@ -69,10 +68,10 @@ async function referenceOpenCv(fixtures) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   const fixtures = await loadFixtures();
-  const results = [];
+  const {results, digest} = runTier1(fixtures);
   if (await access(join(ROOT, 'heartbeat.js')).then(() => true, () => false)) results.push(...await referenceOpenCv(fixtures));
-  for (const r of results) console.log(`${r.pass ? 'PASS' : 'FAIL'}  ${r.name}  (${r.value})`);
-  const failed = results.filter(r => !r.pass).length;
-  console.log(failed ? `${failed} of ${results.length} failed` : `all ${results.length} passed`);
+  for (const r of results) console.log(`${r.pass ? 'PASS' : r.known ? 'KNOWN' : 'FAIL'}  ${r.name}  (${r.value})${r.known ? `  [known: ${r.known}]` : ''}`);
+  const failed = results.filter(r => !r.pass && !r.known).length;
+  console.log(`${failed ? `${failed} of ${results.length} failed` : `all ${results.length} passed`}; output digest ${digest}`);
   process.exit(failed ? 1 : 0);
 }
