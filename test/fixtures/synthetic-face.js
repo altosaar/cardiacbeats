@@ -101,7 +101,7 @@ export async function syntheticFace({variant = 'strong', bpm = 72, fps = 30} = {
     last = i;
   }
   draw(0);
-  const stream = outCanvas.captureStream(fps);
+  const stream = outCanvas.captureStream();
   const timer = setInterval(tick, 1000 / fps / 3);
   tick();
 

@@ -2,7 +2,7 @@
 // fixture's expectations and the metric budgets.
 //
 // Usage: node test/harness.mjs [--browser chrome|chromium|firefox]
-//   [--fixture strong|weak|motion|appears_at_5s|noface|camera] [--flags detector=blaze,dsp=js]
+//   [--fixture strong|weak|motion|appears_at_5s|noface|camera|tier1] [--flags detector=blaze,dsp=js]
 //   [--seconds 60] [--warmup 10] [--budgets budgets/desktop.json|none]
 //   [--ref <git ref>] [--baseline results/baseline.json] [--write-baseline] [--headed]
 //   [--screenshot out.png]
@@ -10,10 +10,12 @@
 // Tier-2 fixtures replace getUserMedia with the synthetic face stream, so the
 // same run works in every browser and for every version of the page. The
 // `camera` fixture instead feeds the .y4m export through Chrome's fake camera
-// to cover the real getUserMedia path. Writes results/<date>-<browser>-<fixture>-<flags>.json
+// to cover the real getUserMedia path. `tier1` runs the signal fixture
+// checks inside the browser and reports the output digest, which must
+// match Node's. Writes results/<date>-<browser>-<fixture>-<flags>.json
 // and exits non-zero on any failed assertion, budget or regression.
 
-import {mkdtemp, mkdir, readFile, writeFile, rm, access} from 'node:fs/promises';
+import {mkdtemp, mkdir, readFile, writeFile, rm, access, cp} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {tmpdir} from 'node:os';
 import {join, dirname, resolve} from 'node:path';
@@ -108,12 +110,14 @@ async function run(opts) {
   if (opts.ref) {
     worktree = await mkdtemp(join(tmpdir(), 'cardiacbeats-ref-'));
     git(['worktree', 'add', '--detach', worktree, opts.ref]);
+    // Measure old code against today's fixtures
+    await cp(join(REPO, 'test', 'fixtures'), join(worktree, 'test', 'fixtures'), {recursive: true});
     root = worktree;
   }
   const commit = git(['rev-parse', '--short', 'HEAD'], root) + (opts.ref ? '' : git(['status', '--porcelain']) ? '+dirty' : '');
-  const tier2 = opts.fixture !== 'camera';
+  const tier2 = !['camera', 'tier1'].includes(opts.fixture);
   let y4m = null;
-  if (!tier2) {
+  if (opts.fixture === 'camera') {
     y4m = resolve(REPO, 'test', 'fixtures', 'video', 'strong.y4m');
     await access(y4m).catch(() => { throw new Error(`${y4m} missing: run node test/make-y4m.mjs`); });
   }
@@ -134,6 +138,14 @@ async function run(opts) {
     const query = new URLSearchParams(opts.flags ? opts.flags.split(',').map(kv => kv.split('=')) : []);
     query.set('record', '1');
     await page.goto(`http://localhost:${server.address().port}/?${query}`);
+    if (opts.fixture === 'tier1') {
+      const {results, digest} = await page.evaluate(async () => {
+        const {runTier1, loadSignalFixtures} = await import('/test/tier1.js');
+        return runTier1(await loadSignalFixtures());
+      });
+      return {browser: opts.browser, version: browser.version(), commit, fixture: 'tier1', flags: opts.flags,
+        date: new Date().toISOString(), digest, snapshot: {}, heap: {}, assertions: results, counts: {}, errors};
+    }
     const start = await page.$('#start');
     if (start) await start.click();
     await page.waitForFunction(() => window.hr?.metrics?.().camera_hz, null, {timeout: 60000});
@@ -226,7 +238,8 @@ function print(r) {
     console.log(name.padEnd(22) + f(s.p50) + f(s.p95) + f(s.max) + f(s.value));
   }
   const {jsGrowthMbPer10Min: js, wasmGrowthMbPer10Min: wasm} = r.heap;
-  console.log(`heap growth per 10 min: js ${js === null ? 'n/a' : js.toFixed(2) + ' MB'}, wasm ${wasm === null ? 'n/a' : wasm.toFixed(2) + ' MB'}`);
+  if (r.digest) console.log(`output digest ${r.digest}`);
+  else console.log(`heap growth per 10 min: js ${js === null ? 'n/a' : js.toFixed(2) + ' MB'}, wasm ${wasm === null ? 'n/a' : wasm.toFixed(2) + ' MB'}`);
   console.log(`events: ${JSON.stringify(r.counts)}`);
   if (r.cpu) console.log(`main thread busy ${r.cpu.busyPct} %; top: ${r.cpu.top.slice(0, 4).map(t => `${t.name} ${t.pct} %`).join(', ')}`);
   for (const a of r.assertions) console.log(`${a.pass ? 'PASS' : 'FAIL'}  ${a.name}  (${a.value})`);
