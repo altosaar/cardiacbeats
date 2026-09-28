@@ -9,6 +9,13 @@ const MAX_CORNERS = 10;
 const MIN_CORNERS = 5;
 const QUALITY_LEVEL = 0.01;
 const MIN_DISTANCE = 10;
+const STATS_WINDOW = 30; // Number of recent samples kept per timing statistic
+
+// Append to a fixed-length rolling window
+function pushStat(arr, value) {
+  arr.push(value);
+  if (arr.length > STATS_WINDOW) arr.shift();
+}
 
 // Simple rPPG implementation in JavaScript
 // - Code could be improved given better documentation available for opencv.js
@@ -23,6 +30,23 @@ export class Heartbeat {
     this.windowSize = windowSize;
     this.rppgInterval = rppgInterval;
     this.bpmHistory = [];
+    // Realtime measurements, all times in ms from performance.now()
+    this.stats = {
+      bpm: null,             // Latest heart rate estimate
+      bpmResolution: null,   // Width of one frequency bin in BPM
+      rmssd: null,
+      estimatorFps: null,    // Frame rate the estimator assumed (from signal timestamps)
+      windowSec: null,       // Time span of signal used for the latest estimate
+      lastUpdateTime: null,  // When the latest estimate was produced
+      frameIntervals: [],    // Time between processFrame calls
+      frameProcessTimes: [], // Duration of processFrame
+      newFrameFlags: [],     // 1 if processFrame read a camera frame not seen before
+      captureLatencies: [],  // Camera capture (or presentation) to frame read
+      updateIntervals: [],   // Time between heart rate estimates
+      updateProcessTimes: [],// Duration of rppg
+      dataAges: [],          // Capture of newest sample to estimate available
+      captureTimeSource: null
+    };
   }
   // Start the video stream
   async startStreaming() {
@@ -85,6 +109,14 @@ export class Heartbeat {
       this.frameGray = new cv.Mat(this.webcamVideoElement.height, this.webcamVideoElement.width, cv.CV_8UC1);
       this.overlayMask = new cv.Mat(this.webcamVideoElement.height, this.webcamVideoElement.width, cv.CV_8UC1);
       this.cap = new cv.VideoCapture(this.webcamVideoElement);
+      // Track metadata of the latest camera frame for latency measurement
+      if ('requestVideoFrameCallback' in this.webcamVideoElement) {
+        const onVideoFrame = (now, metadata) => {
+          this.videoFrameMetadata = metadata;
+          this.webcamVideoElement.requestVideoFrameCallback(onVideoFrame);
+        };
+        this.webcamVideoElement.requestVideoFrameCallback(onVideoFrame);
+      }
       // Set variables
       this.signal = []; // 120 x 3 raw rgb values
       this.timestamps = []; // 120 x 1 timestamps
@@ -106,11 +138,29 @@ export class Heartbeat {
   }
   // Add one frame to raw signal
   processFrame() {
+    let frameStart = performance.now();
+    if (this.lastFrameStart !== undefined) {
+      pushStat(this.stats.frameIntervals, frameStart - this.lastFrameStart);
+    }
+    this.lastFrameStart = frameStart;
     try {
       if (!this.frameGray.empty()) {
         this.frameGray.copyTo(this.lastFrameGray); // Save last frame
       }
       this.cap.read(this.frameRGB); // Save current frame
+      let readTime = performance.now();
+      // Best available time the frame was captured
+      let frameTime = readTime;
+      let metadata = this.videoFrameMetadata;
+      if (metadata) {
+        let hasCaptureTime = metadata.captureTime !== undefined;
+        frameTime = hasCaptureTime ? metadata.captureTime : metadata.presentationTime;
+        this.stats.captureTimeSource = hasCaptureTime ? "captureTime" : "presentationTime";
+        pushStat(this.stats.captureLatencies, readTime - frameTime);
+        pushStat(this.stats.newFrameFlags,
+          metadata.presentedFrames !== this.lastPresentedFrames ? 1 : 0);
+        this.lastPresentedFrames = metadata.presentedFrames;
+      }
       let time = Date.now()
       let rescanFlag = false;
       cv.cvtColor(this.frameRGB, this.frameGray, cv.COLOR_RGBA2GRAY);
@@ -148,6 +198,7 @@ export class Heartbeat {
         this.signal.push(means.slice(0, 3));
         this.timestamps.push(time);
         this.rescan.push(rescanFlag);
+        this.lastSampleTime = frameTime;
       }
       // Draw face
       cv.rectangle(this.frameRGB, new cv.Point(this.face.x, this.face.y),
@@ -156,6 +207,7 @@ export class Heartbeat {
       // Apply overlayMask
       this.frameRGB.setTo([255, 0, 0, 255], this.overlayMask);
       cv.imshow(this.canvasId, this.frameRGB);
+      pushStat(this.stats.frameProcessTimes, performance.now() - frameStart);
     } catch (e) {
       console.log("Error capturing frame:");
       console.log(e);
@@ -272,6 +324,7 @@ export class Heartbeat {
   }
   // Compute rppg signal and estimate HR
   rppg() {
+    let rppgStart = performance.now();
     // Update fps
     let fps = this.getFps(this.timestamps);
     // If valid signal is large enough: estimate
@@ -308,12 +361,25 @@ export class Heartbeat {
         if (this.bpmHistory.length > 10) this.bpmHistory.shift();
         let rmssd = this.calculateRMSSD(this.bpmHistory);
         console.log(`BPM: ${bpm.toFixed(1)}, HRV RMSSD: ${rmssd.toFixed(2)}`);
-  
-        this.drawBPM(bpm);
-  
-        bandMask.delete();  
+
+        bandMask.delete();
         // Draw BPM
-        this.drawBPM(bpm);
+        this.drawBPM(bpm, rmssd);
+
+        // Record realtime measurements
+        let updateEnd = performance.now();
+        if (this.stats.lastUpdateTime !== null) {
+          pushStat(this.stats.updateIntervals, updateEnd - this.stats.lastUpdateTime);
+        }
+        this.stats.lastUpdateTime = updateEnd;
+        pushStat(this.stats.updateProcessTimes, updateEnd - rppgStart);
+        pushStat(this.stats.dataAges, updateEnd - this.lastSampleTime);
+        this.stats.bpm = bpm;
+        this.stats.bpmResolution = fps / signal.rows * SEC_PER_MIN;
+        this.stats.rmssd = rmssd;
+        this.stats.estimatorFps = fps;
+        this.stats.windowSec = (this.timestamps[this.timestamps.length-1] -
+          this.timestamps[0]) / MSEC_PER_SEC;
       }
       signal.delete();
     } else {
@@ -491,7 +557,7 @@ export class Heartbeat {
     }
   }
   // Draw bpm string to overlayMask
-  drawBPM(bpm) {
+  drawBPM(bpm, rmssd) {
     let rmssdText = `RMSSD: ${rmssd.toFixed(2)}`;
     cv.putText(this.overlayMask, bpm.toFixed(0).toString(),
       new cv.Point(this.face.x, this.face.y - 10),
@@ -501,7 +567,7 @@ export class Heartbeat {
       cv.putText(
           this.overlayMask,
           rmssdText,
-          new cv.Point(this.face.x, this.face.y - 10),  // Just above the face box
+          new cv.Point(this.face.x, this.face.y - 30),  // Above the BPM text
           cv.FONT_HERSHEY_PLAIN,
           1.2,
           [0, 255, 0, 255],  // Green color for RMSSD
