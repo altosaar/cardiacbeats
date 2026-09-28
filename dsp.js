@@ -6,8 +6,9 @@
 //           λ = fps, 3 box filters, DFT argmax, one-bin resolution),
 //           reproducing its goldens without OpenCV
 //   default: unbiased sample rate, no box filters (they tilt the noise
-//           toward the low band), Hann window, zero-padding to ≤ 0.5 BPM
-//           bins, log-parabolic peak interpolation, and an SNR
+//           toward the low band), Hann window, a coarse spectrum refined
+//           to ≤ 0.5 BPM steps around its peak, log-parabolic peak
+//           interpolation, and an SNR
 
 export const LOW_BPM = 42;
 export const HIGH_BPM = 240;
@@ -18,11 +19,11 @@ const SNR_MIN_HALF_WIDTH_BPM = 6;
 // Remove the step at each rescan sample: subtract the original
 // sample-to-sample jump from every later sample
 export function denoise(x, rescan) {
-  const n = x.length, diff = new Float64Array(n);
-  for (let i = 1; i < n; i++) diff[i] = x[i] - x[i - 1];
-  let offset = 0;
-  for (let i = 1; i < n; i++) {
-    if (rescan[i]) offset += diff[i];
+  let offset = 0, previous = x[0];
+  for (let i = 1; i < x.length; i++) {
+    const original = x[i];
+    if (rescan[i]) offset += original - previous;
+    previous = original;
     x[i] -= offset;
   }
   return x;
@@ -46,9 +47,12 @@ export function standardize(x) {
 // system is symmetric pentadiagonal, solved by banded Cholesky in O(n).
 export function detrend(x, lambda) {
   const n = x.length, l2 = lambda * lambda;
+  const {a0, a1, a2, d, e, f, z} = detrendScratch(n);
   // Bands of A = I + λ²DᵀD: a0 main diagonal, a1 and a2 the first and
   // second superdiagonals
-  const a0 = new Float64Array(n).fill(1), a1 = new Float64Array(n), a2 = new Float64Array(n);
+  a0.fill(1);
+  a1.fill(0);
+  a2.fill(0);
   const c = [1, -2, 1];
   for (let k = 0; k < n - 2; k++) {
     for (let p = 0; p < 3; p++) {
@@ -59,14 +63,12 @@ export function detrend(x, lambda) {
   }
   // A = L Lᵀ with L lower triangular, bandwidth 2: d diagonal, e and f the
   // first and second subdiagonals
-  const d = new Float64Array(n), e = new Float64Array(n), f = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     f[i] = i >= 2 ? a2[i - 2] / d[i - 2] : 0;
     e[i] = i >= 1 ? (a1[i - 1] - (i >= 2 ? f[i] * e[i - 1] : 0)) / d[i - 1] : 0;
     d[i] = Math.sqrt(a0[i] - e[i] * e[i] - f[i] * f[i]);
   }
   // Solve L y = x, then Lᵀ z = y; the trend is z
-  const z = new Float64Array(n);
   for (let i = 0; i < n; i++) {
     z[i] = (x[i] - (i >= 1 ? e[i] * z[i - 1] : 0) - (i >= 2 ? f[i] * z[i - 2] : 0)) / d[i];
   }
@@ -75,6 +77,15 @@ export function detrend(x, lambda) {
   }
   for (let i = 0; i < n; i++) x[i] -= z[i];
   return x;
+}
+
+// Work arrays for detrend, per window length (a few lengths occur)
+const detrendScratches = new Map();
+
+function detrendScratch(n) {
+  let s = detrendScratches.get(n);
+  if (!s) detrendScratches.set(n, s = Object.fromEntries(['a0', 'a1', 'a2', 'd', 'e', 'f', 'z'].map(k => [k, new Float64Array(n)])));
+  return s;
 }
 
 // `passes` box filters of `k` samples, as cv.blur with a k x 1 kernel:
@@ -201,7 +212,8 @@ export function estimate(t, rgb, rescan, {compat = false, method = 'green'} = {}
   const x = (compat ? green : METHODS[method])(r, g, b, fs);
   standardize(x);
   detrend(x, fs);
-  const detrended = Float64Array.from(x);
+  // The goldens compare the detrended signal before the box filters
+  const detrended = compat ? Float64Array.from(x) : x;
   if (compat) movingAverage(x, 3, Math.max(Math.floor(fs / 6), 2));
   const result = compat ? peakCompat(x, fs) : peakWindowed(x, fs, span / 1000);
   return {...result, fs, windowS: span / 1000, detrended, wave: x};
@@ -228,33 +240,95 @@ function peakCompat(x, fs) {
   return {bpm: best * binBpm, binBpm, snrDb: snr(bpm, power, best - low, binBpm), spectrum: {bpm, power, peakBpm: best * binBpm}};
 }
 
-// Hann window, zero-padded FFT with bins of at most 0.5 BPM, parabolic
-// interpolation of the log power around the in-band maximum
+// Per-size scratch for the real FFT: the half-size complex buffers and
+// the twiddles e^(−2πik/size) that unpack them
+const realFftScratch = new Map();
+
+function scratchFor(size) {
+  let s = realFftScratch.get(size);
+  if (!s) {
+    const half = size / 2, twr = new Float64Array(half), twi = new Float64Array(half);
+    for (let k = 0; k < half; k++) {
+      twr[k] = Math.cos(-2 * Math.PI * k / size);
+      twi[k] = Math.sin(-2 * Math.PI * k / size);
+    }
+    realFftScratch.set(size, s = {re: new Float64Array(half), im: new Float64Array(half), twr, twi});
+  }
+  return s;
+}
+
+const REFINE_STEPS = 8;     // fine grid: an eighth of a coarse bin
+const REFINE_BINS = 2;      // searched on each side of the coarse maximum
+const hannWindows = new Map();
+
+function hann(n) {
+  let w = hannWindows.get(n);
+  if (!w) hannWindows.set(n, w = Float64Array.from({length: n}, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1))));
+  return w;
+}
+
+// Power of the windowed signal at `bpm` (Goertzel)
+function powerAt(xw, fs, bpm) {
+  const c = 2 * Math.cos(2 * Math.PI * bpm / 60 / fs);
+  let s1 = 0, s2 = 0;
+  for (let i = 0; i < xw.length; i++) {
+    const s0 = xw[i] + c * s1 - s2;
+    s2 = s1;
+    s1 = s0;
+  }
+  return s1 * s1 + s2 * s2 - c * s1 * s2;
+}
+
+// Hann window; a coarse spectrum from a real FFT twice the window's length
+// (argmax, SNR and display); then the power on a grid an eighth of a
+// coarse bin apart around the coarse maximum, and parabolic interpolation
+// of the log power there. The real input is packed into a half-size
+// complex FFT (even samples real, odd imaginary).
 function peakWindowed(x, fs, windowS) {
-  const n = x.length;
+  const n = x.length, w = hann(n), xw = new Float64Array(n);
+  for (let i = 0; i < n; i++) xw[i] = x[i] * w[i];
   let size = 1;
-  while (size < Math.max(4 * n, 120 * fs)) size *= 2;
-  const re = new Float64Array(size), im = new Float64Array(size);
-  for (let i = 0; i < n; i++) re[i] = x[i] * (0.5 - 0.5 * Math.cos(2 * Math.PI * i / (n - 1)));
+  while (size < 2 * n) size *= 2;
+  const half = size / 2, {re, im, twr, twi} = scratchFor(size);
+  re.fill(0);
+  im.fill(0);
+  for (let i = 0; i < n; i++) {
+    if (i & 1) im[i >> 1] = xw[i];
+    else re[i >> 1] = xw[i];
+  }
   fft(re, im);
-  const binBpm = fs / size * 60;
-  const low = Math.ceil(LOW_BPM / binBpm), high = Math.floor(HIGH_BPM / binBpm);
-  const bpm = [], power = [];
+  const coarseBpm = fs / size * 60;
+  const low = Math.ceil(LOW_BPM / coarseBpm), high = Math.floor(HIGH_BPM / coarseBpm);
+  const bpm = new Float32Array(high - low + 1), power = new Float32Array(high - low + 1);
   let best = low;
   for (let k = low; k <= high; k++) {
-    bpm.push(k * binBpm);
-    power.push(re[k] * re[k] + im[k] * im[k]);
+    // X[k] = E[k] + e^(−2πik/size)·O[k], with E and O the spectra of the
+    // even and odd samples: E = (Z[k] + Z*[half−k]) / 2, O = (Z[k] − Z*[half−k]) / 2i
+    const j = half - k;
+    const er = (re[k] + re[j]) / 2, ei = (im[k] - im[j]) / 2;
+    const or = (im[k] + im[j]) / 2, oi = (re[j] - re[k]) / 2;
+    const xr = er + or * twr[k] - oi * twi[k], xi = ei + or * twi[k] + oi * twr[k];
+    bpm[k - low] = k * coarseBpm;
+    power[k - low] = xr * xr + xi * xi;
     if (power[k - low] > power[best - low]) best = k;
   }
-  let offset = 0;
-  if (best > low && best < high) {
-    const [a, b, c] = [power[best - low - 1], power[best - low], power[best - low + 1]].map(p => Math.log(p + 1e-300));
-    const denom = a - 2 * b + c;
-    if (denom < 0) offset = 0.5 * (a - c) / denom;
+  // Refine on the fine grid, inside the band
+  const step = coarseBpm / REFINE_STEPS;
+  const fine = [];
+  for (let j = -REFINE_BINS * REFINE_STEPS; j <= REFINE_BINS * REFINE_STEPS; j++) {
+    const f = best * coarseBpm + j * step;
+    if (f >= LOW_BPM && f <= HIGH_BPM) fine.push([f, powerAt(xw, fs, f)]);
   }
-  const peak = (best + offset) * binBpm;
+  let top = 0;
+  for (let j = 1; j < fine.length; j++) if (fine[j][1] > fine[top][1]) top = j;
+  let peak = fine[top][0];
+  if (top > 0 && top < fine.length - 1) {
+    const [a, b, c] = [fine[top - 1][1], fine[top][1], fine[top + 1][1]].map(p => Math.log(p + 1e-300));
+    const denom = a - 2 * b + c;
+    if (denom < 0) peak += 0.5 * (a - c) / denom * step;
+  }
   // The Hann main lobe spans ±2 bins of the unpadded window
-  return {bpm: peak, binBpm, snrDb: snr(bpm, power, best - low, 2 * 60 / windowS), spectrum: {bpm, power, peakBpm: peak}};
+  return {bpm: peak, binBpm: step, snrDb: snr(bpm, power, best - low, 2 * 60 / windowS), spectrum: {bpm, power, peakBpm: peak}};
 }
 
 // Power near the peak over the power in the rest of the band. "Near" is the
