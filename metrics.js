@@ -64,12 +64,13 @@ export class Metrics {
     this.keepAll = keepAll;
     this.reset();
   }
-  // Counters restart from zero; everything else is dropped
+  // Counters restart from zero and set-once values are kept; the rest is dropped
   reset() {
     this.rings = new Map();
     this.events = new Map();
     this.counts = new Map([...(this.counts?.keys() || [])].map(k => [k, 0]));
-    this.values = new Map();
+    this.onceKeys ??= new Set();
+    this.values = new Map([...(this.values || [])].filter(([k]) => this.onceKeys.has(k)));
     this.t0 = performance.now();
   }
   add(name, v) {
@@ -91,6 +92,7 @@ export class Metrics {
   }
   // Set once; later calls are ignored until reset
   once(name, v) {
+    this.onceKeys.add(name);
     if (!this.values.has(name)) this.values.set(name, v);
   }
   snapshot(now = performance.now()) {

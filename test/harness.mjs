@@ -5,6 +5,7 @@
 //   [--fixture strong|weak|motion|appears_at_5s|noface|camera] [--flags detector=blaze,dsp=js]
 //   [--seconds 60] [--warmup 10] [--budgets budgets/desktop.json|none]
 //   [--ref <git ref>] [--baseline results/baseline.json] [--write-baseline] [--headed]
+//   [--screenshot out.png]
 //
 // Tier-2 fixtures replace getUserMedia with the synthetic face stream, so the
 // same run works in every browser and for every version of the page. The
@@ -28,7 +29,8 @@ const REGRESSION_LIMIT = 1.2;
 
 function parseArgs() {
   const opts = {browser: 'chrome', fixture: 'strong', flags: '', seconds: 60, warmup: 10,
-    budgets: 'budgets/desktop.json', ref: null, baseline: null, writeBaseline: false, headed: false, bpm: 72};
+    budgets: 'budgets/desktop.json', ref: null, baseline: null, writeBaseline: false, headed: false, bpm: 72,
+    screenshot: null};
   const argv = process.argv.slice(2);
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i].replace(/^--/, '').replace(/-(\w)/g, (_, c) => c.toUpperCase());
@@ -164,6 +166,7 @@ async function run(opts) {
     await page.waitForTimeout(opts.seconds * 1000);
     const cpu = cdp ? summarizeProfile((await cdp.send('Profiler.stop')).profile) : null;
     const heapAfter = await heap();
+    if (opts.screenshot) await page.screenshot({path: resolve(opts.screenshot), fullPage: true});
     const data = await page.evaluate(() => ({
       snapshot: window.hr.metrics(),
       events: window.__events,
