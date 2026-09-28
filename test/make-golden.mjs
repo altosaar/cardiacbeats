@@ -11,19 +11,17 @@
 
 import {readFile, writeFile, readdir, mkdtemp} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
-import {createRequire} from 'node:module';
 import {tmpdir} from 'node:os';
 import {join, dirname} from 'node:path';
 import {fileURLToPath, pathToFileURL} from 'node:url';
+import {loadOpenCv} from './load-opencv.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const FIXTURES = join(ROOT, 'test', 'fixtures', 'signal');
 const WINDOW = 181;
 const STRIDE = 30;
 
-const cv = createRequire(import.meta.url)(join(ROOT, 'vendor', 'opencv.js@3.4.20', 'opencv.js'));
-await new Promise(resolve => { if (cv.Mat) resolve(); else cv.onRuntimeInitialized = resolve; });
-globalThis.cv = cv;
+const cv = await loadOpenCv();
 
 const source = execFileSync('git', ['show', 'v0.1.0:heartbeat.js'], {cwd: ROOT});
 const tmp = await mkdtemp(join(tmpdir(), 'cardiacbeats-golden-'));

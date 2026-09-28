@@ -195,8 +195,7 @@ export class Heartbeat extends EventTarget {
         }
         // Get mask
         let meanStart = performance.now();
-        let mask = new cv.Mat();
-        mask = this.makeMask(this.frameGray, this.face);
+        let mask = this.makeMask(this.frameGray, this.face);
         // New values
         let means = cv.mean(this.frameRGB, mask);
         mask.delete();
@@ -369,7 +368,9 @@ export class Heartbeat extends EventTarget {
       this.detrend(signal, fps);
       this.movingAverage(signal, 3, Math.max(Math.floor(fps/6), 2));
       // HR estimation
-      signal = this.selectGreen(signal);
+      let green = this.selectGreen(signal);
+      signal.delete();
+      signal = green;
       // Draw time domain signal
       this.overlayMask.setTo([0, 0, 0, 0]);
       this.drawTime(signal);
@@ -446,7 +447,10 @@ export class Heartbeat extends EventTarget {
   // Remove noise from face rescanning
   denoise(signal, rescan) {
     let diff = new cv.Mat();
-    cv.subtract(signal.rowRange(1, signal.rows), signal.rowRange(0, signal.rows-1), diff);
+    let later = signal.rowRange(1, signal.rows);
+    let earlier = signal.rowRange(0, signal.rows-1);
+    cv.subtract(later, earlier, diff);
+    later.delete(); earlier.delete();
     for (var i = 1; i < signal.rows; i++) {
       if (rescan[i] == true) {
         let adjV = new cv.MatVector();
@@ -492,16 +496,20 @@ export class Heartbeat extends EventTarget {
     let t2 = cv.matFromArray(signal.rows-2, 1, cv.CV_32FC1,
       new Array(signal.rows-2).fill(-2));
     let t3 = new cv.Mat();
-    t1.copyTo(h.diag(0)); t2.copyTo(h.diag(1)); t1.copyTo(h.diag(2));
+    let d0 = h.diag(0), d1 = h.diag(1), d2 = h.diag(2);
+    t1.copyTo(d0); t2.copyTo(d1); t1.copyTo(d2);
+    d0.delete(); d1.delete(); d2.delete();
     cv.gemm(h, h, lambda*lambda, t3, 0, h, cv.GEMM_1_T);
     cv.add(i, h, h, t3, -1);
     cv.invert(h, h, cv.DECOMP_LU);
     cv.subtract(i, h, h, t3, -1);
     let s = new cv.MatVector();
     cv.split(signal, s);
-    cv.gemm(h, s.get(0), 1, t3, 0, s.get(0), 0);
-    cv.gemm(h, s.get(1), 1, t3, 0, s.get(1), 0);
-    cv.gemm(h, s.get(2), 1, t3, 0, s.get(2), 0);
+    for (let c = 0; c < 3; c++) {
+      let channel = s.get(c);
+      cv.gemm(h, channel, 1, t3, 0, channel, 0);
+      channel.delete();
+    }
     cv.merge(s, signal);
     h.delete(); i.delete();
     t1.delete(); t2.delete(); t3.delete();
@@ -526,16 +534,19 @@ export class Heartbeat extends EventTarget {
   timeToFrequency(signal, magnitude) {
     // Prepare planes
     let planes = new cv.MatVector();
+    let zeros = cv.Mat.zeros(signal.rows, 1, cv.CV_32F);
     planes.push_back(signal);
-    planes.push_back(new cv.Mat.zeros(signal.rows, 1, cv.CV_32F))
-    let powerSpectrum = new cv.Mat();
+    planes.push_back(zeros);
     cv.merge(planes, signal);
     // Fourier transform
     cv.dft(signal, signal, cv.DFT_COMPLEX_OUTPUT);
     if (magnitude) {
       cv.split(signal, planes);
-      cv.magnitude(planes.get(0), planes.get(1), signal);
+      let re = planes.get(0), im = planes.get(1);
+      cv.magnitude(re, im, signal);
+      re.delete(); im.delete();
     }
+    zeros.delete(); planes.delete();
   }
   // Draw time domain signal to overlayMask
   drawTime(signal) {
