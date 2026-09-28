@@ -23,5 +23,15 @@
     "source": "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite",
     "license": "Apache-2.0",
     "integrity": "sha384-DK7LKyczaWlQp0NJO4TTv5wARoWlAWz57/exd62cy3KJJNpayeiX3cT7q3iANQSy"
+  },
+  "tone@15.1.22/Tone.js": {
+    "source": "https://registry.npmjs.org/tone/-/tone-15.1.22.tgz (package/build/Tone.js)",
+    "license": "MIT",
+    "integrity": "sha384-NWoslxaf/3dYwQk+uGziDYJFdsjBpVlU1WpFRexuDFcIk/5PJpCbpVXia2Uikeix"
+  },
+  "tone@15.1.22/Tone.js.LICENSE.txt": {
+    "source": "https://registry.npmjs.org/tone/-/tone-15.1.22.tgz (package/build/Tone.js.LICENSE.txt)",
+    "license": "MIT",
+    "integrity": "sha384-XVtnLCYD7RgYZf5WFfFAR3TUt7peBFY87I1EGT6sQ6QFht7zcTkYwg3VVW5yvixa"
   }
 }

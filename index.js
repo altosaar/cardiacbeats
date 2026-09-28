@@ -1,4 +1,4 @@
-// Demo page: the engine and the metrics panel.
+// Demo page: the engine, the metrics panel and the Tone.js adapter.
 //
 // URL flags: detector=auto|blaze|haar, worker=0 (detect on the main
 // thread), method=green|pos|chrom, compat=1 (v0.1.0 estimator),
@@ -6,6 +6,7 @@
 
 import {HeartRateEngine, DEFAULT_FLAGS} from './cardiacbeats.js';
 import {Panel} from './panel.js';
+import {connectTone} from './tone-adapter.js';
 
 const params = new URLSearchParams(location.search);
 const flags = {
@@ -36,9 +37,10 @@ async function commitHash() {
   }
 }
 
-// START: open the camera
+// START: one user gesture opens the camera and starts the audio
 async function start() {
   panel.startButton.disabled = true;
+  const audio = window.Tone ? Tone.start() : Promise.reject(new Error('Tone.js not loaded'));
   try {
     await hr.start(await navigator.mediaDevices.getUserMedia({
       video: {width: 640, height: 480, frameRate: 30, facingMode: 'user'}, audio: false}));
@@ -47,6 +49,13 @@ async function start() {
     panel.log(`camera: ${e.message}`);
     panel.startButton.disabled = false;
     return;
+  }
+  try {
+    await audio;
+    connectTone(hr, Tone);
+    panel.log('audio on: a kick on each predicted beat');
+  } catch (e) {
+    panel.log(`audio off: ${e.message}`);
   }
 }
 

@@ -11,7 +11,8 @@
 
 import {Metrics, observeLongTasks, sampleMemory, downloadKb} from './metrics.js';
 import {frameClock, RoiSampler} from './capture.js';
-import {estimate} from './dsp.js';
+import {estimate, latestPulse} from './dsp.js';
+import {BeatDetector} from './beats.js';
 import {detectScaled} from './detectors/scale.js';
 
 const DETECT_INTERVAL_MS = 150;
@@ -20,6 +21,9 @@ const ROI_MOVE = 0.1;
 const SNR_RELIABLE_DB = 3;
 const LONG_TASK_MS = 50;
 const HOUSEKEEPING_MS = 1000;
+const MIN_BEAT_GAP_MS = 250;
+const PREDICTION_ERRORS = 30;
+const AUDIO_CLOCK_MS = 1000;
 
 
 export const DEFAULT_FLAGS = {detector: 'auto', worker: true, method: 'green', compat: false};
@@ -116,19 +120,35 @@ function moved(a, b) {
 export class HeartRateEngine extends EventTarget {
   // video: the <video> element to play the camera in. Flags: detector
   // ('auto' | 'blaze' | 'haar'), worker, method ('green' | 'pos' | 'chrom'),
-  // compat (v0.1.0-equivalent estimator). keepAll: whole-run percentiles.
-  constructor({video, windowS = 6, keepAll = false, ...flags} = {}) {
+  // compat (v0.1.0-equivalent estimator). panel: true (after the video) or
+  // an element to show the metrics panel in; loaded only when asked for.
+  // keepAll: whole-run percentiles.
+  constructor({video, windowS = 6, panel = false, keepAll = false, ...flags} = {}) {
     super();
     this.video = video || document.createElement('video');
     this.windowMs = windowS * 1000;
     this.flags = {...DEFAULT_FLAGS, ...flags};
     this.perf = new Metrics({keepAll});
     this.sampler = new RoiSampler();
+    this.beats = new BeatDetector();
+    this.predictionErrors = [];
     this.running = false;
     this.clear();
     // Load the detector now so the face is found soon after the camera starts
     this.detectorReady = startAnyDetector(this.flags.detector, this.flags.worker, m => this.log(m));
     this.detectorReady.catch(e => this.log(String(e.message)));
+    if (panel) this.showPanel(panel === true ? null : panel);
+  }
+
+  async showPanel(container) {
+    const [{Panel}, budgets] = await Promise.all([import('./panel.js'),
+      fetch(new URL('budgets/desktop.json', import.meta.url)).then(r => r.json())]);
+    if (!container) {
+      container = document.createElement('div');
+      this.video.after(container);
+    }
+    this.panel = new Panel(container, this, {video: this.video, budgets});
+    this.addEventListener('log', e => this.panel.log(e.detail.message));
   }
 
   log(message) {
@@ -148,6 +168,9 @@ export class HeartRateEngine extends EventTarget {
     this.t = [];
     this.rgb = [];
     this.rescan = [];
+    this.wave = [];
+    this.beats?.reset();
+    this.reliable = false;
     this.roi = null;
     this.roiChanged = false;
     this.faceCaptureTime = -Infinity;
@@ -169,6 +192,7 @@ export class HeartRateEngine extends EventTarget {
     this.housekeeping = setInterval(() => {
       sampleMemory(this.perf);
       this.perf.set('download_kb', downloadKb(this.detector?.downloadBytes));
+      if (this.audio) this.perf.set('audio_out_ms', ((this.audio.baseLatency || 0) + (this.audio.outputLatency || 0)) * 1000);
     }, HOUSEKEEPING_MS);
   }
 
@@ -211,6 +235,26 @@ export class HeartRateEngine extends EventTarget {
     }
   }
 
+  // The AudioContext that toAudioTime maps to
+  setAudioContext(context) {
+    this.audio = context;
+    this.audioClock = null;
+  }
+
+  // performance.now() milliseconds to AudioContext seconds, from
+  // getOutputTimestamp sampled once a second (or currentTime without it)
+  toAudioTime(t) {
+    if (!this.audio) return null;
+    const now = performance.now();
+    if (!this.audioClock || now - this.audioClock.at > AUDIO_CLOCK_MS) {
+      const ts = this.audio.getOutputTimestamp?.();
+      this.audioClock = ts?.performanceTime > 0
+        ? {contextTime: ts.contextTime, performanceTime: ts.performanceTime, at: now}
+        : {contextTime: this.audio.currentTime, performanceTime: now, at: now};
+    }
+    return this.audioClock.contextTime + (t - this.audioClock.performanceTime) / 1000;
+  }
+
   // stop() and release the detector
   close() {
     this.stop();
@@ -242,8 +286,9 @@ export class HeartRateEngine extends EventTarget {
       // Late or stale: out of order, or the face was lost meanwhile
       if (!this.roi || frame.captureTime <= (this.t.at(-1) ?? -Infinity)) return this.frameDone(callbackMs);
       m.add('face_age_ms', resumed - this.faceCaptureTime);
-      this.push(frame.captureTime, rgb);
+      const rescan = this.push(frame.captureTime, rgb);
       this.estimate();
+      this.beat(frame.captureTime, latestPulse(this.rgb, this.fs ?? 30, this.flags.method), rescan);
       this.frameDone(callbackMs + performance.now() - resumed);
     }, e => {
       this.log(`sample: ${e.message}`);
@@ -294,7 +339,8 @@ export class HeartRateEngine extends EventTarget {
     }}));
   }
 
-  // Append a sample and drop those older than the window
+  // Append a sample and drop those older than the window; returns whether
+  // the ROI moved since the last sample
   push(t, rgb) {
     const rescan = this.roiChanged;
     this.roiChanged = false;
@@ -305,7 +351,31 @@ export class HeartRateEngine extends EventTarget {
       this.t.shift();
       this.rgb.shift();
       this.rescan.shift();
+      this.wave.shift();
     }
+    return rescan;
+  }
+
+  // Feed the beat detector; emit a beat when it confirms one
+  beat(t, value, rescan) {
+    const beat = this.beats.push(t, value, rescan);
+    this.wave.push(this.beats.y1);
+    if (!beat) return;
+    const now = performance.now();
+    if (now - (this.lastBeatEmit ?? -Infinity) < MIN_BEAT_GAP_MS) return;
+    this.lastBeatEmit = now;
+    const m = this.perf;
+    m.add('beat_latency_ms', now - beat.tPeak);
+    if (beat.tPredicted) {
+      this.predictionErrors.push(beat.tPredicted - beat.tPeak);
+      if (this.predictionErrors.length > PREDICTION_ERRORS) this.predictionErrors.shift();
+      const e = this.predictionErrors, mean = e.reduce((a, b) => a + b, 0) / e.length;
+      if (e.length >= 3) m.set('beat_pred_err_ms', Math.sqrt(e.reduce((a, b) => a + (b - mean) ** 2, 0) / e.length));
+    }
+    this.dispatchEvent(new CustomEvent('beat', {detail: {
+      tPeak: beat.tPeak, tEmit: now, ibiMs: beat.ibiMs, bpmInstant: beat.bpmInstant,
+      confidence: beat.confidence, tNextPredicted: beat.tNextPredicted, reliable: this.reliable,
+    }}));
   }
 
   estimate() {
@@ -320,13 +390,17 @@ export class HeartRateEngine extends EventTarget {
     m.add('capture_to_bpm_ms', end - this.t[n - 1]);
     m.set('window_s', out.windowS);
     m.set('sample_hz', (n - 1) / out.windowS);
+    this.fs = out.fs;
     m.set('bpm_resolution', out.binBpm);
     m.add('snr_db', out.snrDb);
     m.once('t_first_bpm_s', (end - this.faceTime) / 1000);
+    this.reliable = out.snrDb >= SNR_RELIABLE_DB;
+    if (this.reliable) this.beats.setRate(out.bpm);
+    // The waveform is the beat detector's band-passed pulse, so beat ticks line up
     this.dispatchEvent(new CustomEvent('bpm', {detail: {
-      bpm: out.bpm, bpmIbi: null, snrDb: out.snrDb, reliable: out.snrDb >= SNR_RELIABLE_DB,
+      bpm: out.bpm, bpmIbi: this.beats.bpmIbi, snrDb: out.snrDb, reliable: this.reliable,
       tCapture: this.t[n - 1], tEmit: end, windowS: out.windowS,
-      wave: {t0: this.t[0], t1: this.t[n - 1], y: out.wave}, spectrum: out.spectrum,
+      wave: {t0: this.t[0], t1: this.t[n - 1], y: Float64Array.from(this.wave)}, spectrum: out.spectrum,
     }}));
   }
 }

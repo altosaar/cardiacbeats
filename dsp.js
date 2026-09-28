@@ -142,10 +142,33 @@ function sd(x) {
 // POS (Wang et al. 2017): s1 = G − B, s2 = G + B − 2R
 const pos = (r, g, b, fs) => project(r, g, b, fs, (R, G, B) => [G - B, G + B - 2 * R]);
 
-// CHROM (de Haan and Jeanne 2013): x = 3R − 2G, y = 1.5R + G − 1.5B, s = x − αy
-const chrom = (r, g, b, fs) => project(r, g, b, fs, (R, G, B) => [3 * R - 2 * G, -(1.5 * R + G - 1.5 * B)]);
+// CHROM (de Haan and Jeanne 2013): x = 3R − 2G, y = 1.5R + G − 1.5B, s = x − αy,
+// negated so that, like the others, it peaks when green does
+const chrom = (r, g, b, fs) => project(r, g, b, fs, (R, G, B) => [2 * G - 3 * R, 1.5 * R + G - 1.5 * B]);
 
 export const METHODS = {green, pos, chrom};
+
+const PAIRS = {
+  pos: (R, G, B) => [G - B, G + B - 2 * R],
+  chrom: (R, G, B) => [2 * G - 3 * R, 1.5 * R + G - 1.5 * B],
+};
+
+// The newest sample of the method's pulse signal, for the beat detector:
+// green as is; POS or CHROM projected over the last 1.6 s (a causal
+// version of their overlap-add)
+export function latestPulse(rgb, fs, method) {
+  const n = rgb.length;
+  if (method === 'green' || !PAIRS[method]) return rgb[n - 1][1];
+  const l = Math.min(n, Math.max(2, Math.round(1.6 * fs)));
+  const mean = [0, 0, 0];
+  for (let i = n - l; i < n; i++) for (let c = 0; c < 3; c++) mean[c] += rgb[i][c] / l;
+  const s1 = new Float64Array(l), s2 = new Float64Array(l);
+  for (let i = 0; i < l; i++) {
+    const v = rgb[n - l + i];
+    [s1[i], s2[i]] = PAIRS[method](v[0] / mean[0], v[1] / mean[1], v[2] / mean[2]);
+  }
+  return s1[l - 1] + sd(s1) / (sd(s2) || 1) * s2[l - 1];
+}
 
 // Spectrum
 

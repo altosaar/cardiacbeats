@@ -140,6 +140,7 @@ async function run(opts) {
       if (process.env.DEBUG) console.log('[page]', m.text());
     });
     // The page looks for .git/HEAD to show the commit; a --ref checkout has no .git directory
+    page.on('response', r => { if (process.env.DEBUG && r.status() >= 400) console.log('[http]', r.status(), r.url()); });
     page.on('response', r => { if (r.status() >= 400 && !/\/(favicon\.ico|\.git\/.*)$/.test(r.url())) errors.push(`${r.status()} ${r.url()}`); });
 
     const query = new URLSearchParams(opts.flags ? opts.flags.split(',').map(kv => kv.split('=')) : []);

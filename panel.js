@@ -71,6 +71,8 @@ export class Panel {
     this.selfTestButton = el('button', {id: 'selftest'}, 'SELFTEST');
     this.startButton.onclick = () => onStart?.();
     this.selfTestButton.onclick = () => onSelfTest?.();
+    this.startButton.hidden = !onStart;
+    this.selfTestButton.hidden = !onSelfTest;
     const head = el('header', {class: 'head box'}, el('span', {class: 'title l'}, 'CARDIACBEATS'), this.meta,
       this.startButton, this.selfTestButton);
 

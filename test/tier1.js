@@ -1,7 +1,8 @@
 // Tier-1 signal fixture checks. Pure: the Node CLI (tier1.mjs) and the
 // in-page self-test both call runTier1(fixtures).
 
-import {estimate} from '../dsp.js';
+import {estimate, latestPulse} from '../dsp.js';
+import {BeatDetector} from '../beats.js';
 
 export const SIGNAL_FIXTURES = ['changing_rate', 'irregular_ibi', 'noise_only', 'sine_055', 'sine_072', 'sine_100', 'sine_150'];
 
@@ -46,6 +47,55 @@ function digest(values) {
   return h.toString(16).padStart(8, '0');
 }
 
+// Beats once the window is full (the steady state): timing sd ≤ 50 ms,
+// false or missed ≤ 2 %; IBI rate within 3 BPM from the second beat;
+// prediction sd ≤ 60 ms at a steady rate
+function checkBeats(f, detected, check) {
+  const truth = f.truth.beats;
+  const period = (truth.at(-1) - truth[0]) / (truth.length - 1);
+  const inRange = t => t >= WINDOW_MS && t <= truth.at(-1) + period / 2;
+  const beats = detected.filter(b => inRange(b.tPeak));
+  const expected = truth.filter(inRange);
+  const errors = [], used = new Set();
+  let falseBeats = 0;
+  for (const b of beats) {
+    const k = truth.reduce((best, t, i) => Math.abs(t - b.tPeak) < Math.abs(truth[best] - b.tPeak) ? i : best, 0);
+    if (Math.abs(truth[k] - b.tPeak) < period / 2 && !used.has(k)) {
+      used.add(k);
+      errors.push(b.tPeak - truth[k]);
+      b.truthIndex = k;
+    } else {
+      falseBeats++;
+    }
+  }
+  const missed = expected.length - errors.length;
+  const bad = (falseBeats + missed) / expected.length;
+  check(`beats ${f.name}: timing sd ≤ 50 ms, false or missed ≤ 2 %`, sdOf(errors) <= 50 && bad <= 0.02,
+    `sd ${sdOf(errors).toFixed(1)} ms, mean ${meanOf(errors).toFixed(1)} ms, ${falseBeats} false, ${missed} missed of ${expected.length}`);
+
+  if (f.name === 'changing_rate' || f.name === 'irregular_ibi') {
+    // Against the mean of the same two true intervals
+    const errs = beats.slice(2).filter(b => b.truthIndex >= 2 && b.bpmIbi).map(b => {
+      const k = b.truthIndex;
+      return Math.abs(b.bpmIbi - 120000 / (truth[k] - truth[k - 2]));
+    });
+    check(`beats ${f.name}: IBI rate within 3 BPM after 2 beats`, errs.length > 0 && Math.max(...errs) <= 3,
+      `max error ${Math.max(...errs).toFixed(2)} over ${errs.length}`,
+      // Timing a crest from the last period assumes a steady rate: 29 ms sd
+      // on ±10 % random intervals even without noise (see the ledger, A8)
+      f.name === 'irregular_ibi' ? 'beat timing on ±10 % random intervals' : undefined);
+  }
+  if (f.name.startsWith('sine_')) {
+    // Steady state: all five beats in the prediction's fit came after the rate was known
+    const pred = beats.filter(b => b.tPredicted && b.tPeak >= WINDOW_MS + 5 * period).map(b => b.tPredicted - b.tPeak);
+    check(`beats ${f.name}: prediction sd ≤ 60 ms`, pred.length > 0 && sdOf(pred) <= 60,
+      `sd ${sdOf(pred).toFixed(1)} ms, mean ${meanOf(pred).toFixed(1)} ms over ${pred.length}`);
+  }
+}
+
+const meanOf = v => v.reduce((a, b) => a + b, 0) / v.length;
+const sdOf = v => Math.sqrt(v.reduce((a, b) => a + (b - meanOf(v)) ** 2, 0) / v.length);
+
 export function runTier1(fixtures, {method = 'green'} = {}) {
   const results = [];
   // known: the reason a failure is expected (reported, not counted)
@@ -66,14 +116,24 @@ export function runTier1(fixtures, {method = 'green'} = {}) {
     check(`compat ${f.name}: detrended within 5e-4, same bin`, maxDiff <= COMPAT_TOL && sameBin,
       `max |Δ| ${maxDiff.toExponential(2)}, bins ${sameBin ? 'identical' : 'differ'}`);
 
-    // New mode, estimating at every frame once the window is full
-    const estimates = [];
+    // New mode, as the engine runs it: every frame, estimate once the
+    // window is full and feed the rate and the sample to the beat detector
+    const estimates = [], detected = [];
+    const detector = new BeatDetector(), rescan = new Set(f.rescan);
     for (let end = 0; end < f.t.length; end++) {
-      if (f.t[end] - f.t[0] < WINDOW_MS) continue;
-      const w = window(f, end);
-      const out = estimate(w.t, w.rgb, w.rescan, {method});
-      estimates.push({t: f.t[end], t0: w.t[0], ...out});
-      all.push(out.bpm, out.snrDb);
+      if (f.t[end] - f.t[0] >= WINDOW_MS) {
+        const w = window(f, end);
+        const out = estimate(w.t, w.rgb, w.rescan, {method});
+        estimates.push({t: f.t[end], t0: w.t[0], ...out});
+        all.push(out.bpm, out.snrDb);
+        detector.setRate(out.bpm);
+      }
+      const recent = f.rgb.slice(Math.max(0, end - 60), end + 1);
+      const beat = detector.push(f.t[end], latestPulse(recent, f.fps, method), rescan.has(end));
+      if (beat) {
+        detected.push({...beat, bpmIbi: detector.bpmIbi});
+        all.push(beat.tPeak);
+      }
     }
     const beats = f.truth.beats;
     const max = values => Math.max(...values);
@@ -96,6 +156,7 @@ export function runTier1(fixtures, {method = 'green'} = {}) {
     if (f.name !== 'noise_only') {
       const unreliable = estimates.filter(e => e.snrDb < SNR_RELIABLE_DB).length;
       check(`new ${f.name}: reliable`, unreliable === 0, `${unreliable} of ${estimates.length} below ${SNR_RELIABLE_DB} dB`);
+      checkBeats(f, detected, check);
     }
   }
   return {results, digest: digest(all)};
