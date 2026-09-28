@@ -9,18 +9,15 @@ const MAX_CORNERS = 10;
 const MIN_CORNERS = 5;
 const QUALITY_LEVEL = 0.01;
 const MIN_DISTANCE = 10;
-const STATS_WINDOW = 30; // Number of recent samples kept per timing statistic
+const LONG_TASK_MS = 50;
 
-// Append to a fixed-length rolling window
-function pushStat(arr, value) {
-  arr.push(value);
-  if (arr.length > STATS_WINDOW) arr.shift();
-}
+import {Metrics, observeLongTasks, sampleMemory, downloadKb} from './metrics.js';
 
 // Simple rPPG implementation in JavaScript
 // - Code could be improved given better documentation available for opencv.js
-export class Heartbeat {
-  constructor(webcamId, canvasId, classifierPath, targetFps, windowSize, rppgInterval) {
+export class Heartbeat extends EventTarget {
+  constructor(webcamId, canvasId, classifierPath, targetFps, windowSize, rppgInterval, options = {}) {
+    super();
     this.webcamId = webcamId;
     this.canvasId = canvasId,
     this.classifierPath = classifierPath;
@@ -31,22 +28,31 @@ export class Heartbeat {
     this.rppgInterval = rppgInterval;
     this.bpmHistory = [];
     // Realtime measurements, all times in ms from performance.now()
-    this.stats = {
-      bpm: null,             // Latest heart rate estimate
-      bpmResolution: null,   // Width of one frequency bin in BPM
-      rmssd: null,
-      estimatorFps: null,    // Frame rate the estimator assumed (from signal timestamps)
-      windowSec: null,       // Time span of signal used for the latest estimate
-      lastUpdateTime: null,  // When the latest estimate was produced
-      frameIntervals: [],    // Time between processFrame calls
-      frameProcessTimes: [], // Duration of processFrame
-      newFrameFlags: [],     // 1 if processFrame read a camera frame not seen before
-      captureLatencies: [],  // Camera capture (or presentation) to frame read
-      updateIntervals: [],   // Time between heart rate estimates
-      updateProcessTimes: [],// Duration of rppg
-      dataAges: [],          // Capture of newest sample to estimate available
-      captureTimeSource: null
-    };
+    this.perf = new Metrics({keepAll: options.keepAll});
+  }
+  // Current metrics snapshot
+  metrics() {
+    return this.perf.snapshot();
+  }
+  resetMetrics() {
+    this.perf.reset();
+  }
+  // Camera frame bookkeeping from requestVideoFrameCallback
+  recordCameraFrame(now, metadata) {
+    const m = this.perf;
+    if (metadata.presentedFrames === this.lastCameraFrame) return;
+    if (this.lastCameraFrame !== undefined && metadata.presentedFrames > this.lastCameraFrame + 1) {
+      m.count('frame_drops', metadata.presentedFrames - this.lastCameraFrame - 1);
+    }
+    this.lastCameraFrame = metadata.presentedFrames;
+    m.tick('camera_hz', now);
+    const captureTime = metadata.captureTime ?? metadata.receiveTime;
+    if (captureTime !== undefined) m.add('capture_to_frame_ms', now - captureTime);
+  }
+  // Once per second: memory and download size
+  housekeeping() {
+    sampleMemory(this.perf);
+    this.perf.set('download_kb', downloadKb());
   }
   // Start the video stream
   async startStreaming() {
@@ -99,6 +105,9 @@ export class Heartbeat {
   }
   // Initialise the demo
   async init() {
+    this.startTime = performance.now();
+    this.nativeLongTasks = observeLongTasks(this.perf);
+    this.perf.count('frame_drops', 0);
     this.webcamVideoElement = document.getElementById(this.webcamId);
     try {
       await this.startStreaming();
@@ -113,6 +122,7 @@ export class Heartbeat {
       if ('requestVideoFrameCallback' in this.webcamVideoElement) {
         const onVideoFrame = (now, metadata) => {
           this.videoFrameMetadata = metadata;
+          this.recordCameraFrame(now, metadata);
           this.webcamVideoElement.requestVideoFrameCallback(onVideoFrame);
         };
         this.webcamVideoElement.requestVideoFrameCallback(onVideoFrame);
@@ -132,6 +142,7 @@ export class Heartbeat {
       this.scanTimer = setInterval(this.processFrame.bind(this),
         MSEC_PER_SEC/this.targetFps);
       this.rppgTimer = setInterval(this.rppg.bind(this), this.rppgInterval);
+      this.housekeepingTimer = setInterval(this.housekeeping.bind(this), 1000);
     } catch (e) {
       console.log(e);
     }
@@ -139,31 +150,25 @@ export class Heartbeat {
   // Add one frame to raw signal
   processFrame() {
     let frameStart = performance.now();
-    if (this.lastFrameStart !== undefined) {
-      pushStat(this.stats.frameIntervals, frameStart - this.lastFrameStart);
-    }
-    this.lastFrameStart = frameStart;
+    let m = this.perf;
+    m.once('t_first_frame_s', (frameStart - this.startTime) / MSEC_PER_SEC);
     try {
       if (!this.frameGray.empty()) {
         this.frameGray.copyTo(this.lastFrameGray); // Save last frame
       }
+      let sampleStart = performance.now();
       this.cap.read(this.frameRGB); // Save current frame
       let readTime = performance.now();
       // Best available time the frame was captured
       let frameTime = readTime;
       let metadata = this.videoFrameMetadata;
       if (metadata) {
-        let hasCaptureTime = metadata.captureTime !== undefined;
-        frameTime = hasCaptureTime ? metadata.captureTime : metadata.presentationTime;
-        this.stats.captureTimeSource = hasCaptureTime ? "captureTime" : "presentationTime";
-        pushStat(this.stats.captureLatencies, readTime - frameTime);
-        pushStat(this.stats.newFrameFlags,
-          metadata.presentedFrames !== this.lastPresentedFrames ? 1 : 0);
-        this.lastPresentedFrames = metadata.presentedFrames;
+        frameTime = metadata.captureTime ?? metadata.receiveTime ?? metadata.presentationTime;
       }
       let time = Date.now()
       let rescanFlag = false;
       cv.cvtColor(this.frameRGB, this.frameGray, cv.COLOR_RGBA2GRAY);
+      let sampleMs = performance.now() - sampleStart;
       // Need to find the face
       if (!this.faceValid) {
         this.lastScanTime = time;
@@ -189,11 +194,13 @@ export class Heartbeat {
           this.rescan.shift();
         }
         // Get mask
+        let meanStart = performance.now();
         let mask = new cv.Mat();
         mask = this.makeMask(this.frameGray, this.face);
         // New values
         let means = cv.mean(this.frameRGB, mask);
         mask.delete();
+        sampleMs += performance.now() - meanStart;
         // Add new values to raw signal buffer
         this.signal.push(means.slice(0, 3));
         this.timestamps.push(time);
@@ -207,7 +214,14 @@ export class Heartbeat {
       // Apply overlayMask
       this.frameRGB.setTo([255, 0, 0, 255], this.overlayMask);
       cv.imshow(this.canvasId, this.frameRGB);
-      pushStat(this.stats.frameProcessTimes, performance.now() - frameStart);
+      m.add('sample_ms', sampleMs);
+      if (this.faceValid) {
+        m.once('t_face_s', (this.faceTime - this.startTime) / MSEC_PER_SEC - m.values.get('t_first_frame_s'));
+        m.add('face_age_ms', performance.now() - this.faceCaptureTime);
+      }
+      let frameMs = performance.now() - frameStart;
+      m.add('frame_task_ms', frameMs);
+      if (!this.nativeLongTasks && frameMs > LONG_TASK_MS) m.count('long_tasks_per_min');
     } catch (e) {
       console.log("Error capturing frame:");
       console.log(e);
@@ -215,16 +229,33 @@ export class Heartbeat {
   }
   // Run face classifier
   detectFace(gray) {
+    let detectStart = performance.now();
     let faces = new cv.RectVector();
     this.classifier.detectMultiScale(gray, faces, 1.1, 3, 0);
+    this.perf.add('detect_ms', performance.now() - detectStart);
+    this.perf.tick('detect_hz');
     if (faces.size() > 0) {
       this.face = faces.get(0);
+      if (!this.faceValid) this.faceTime = performance.now();
+      this.faceCaptureTime = this.videoFrameMetadata?.captureTime ?? detectStart;
       this.faceValid = true;
+      this.dispatchEvent(new CustomEvent('face', {detail: {
+        found: true, tCapture: this.faceCaptureTime,
+        box: {x: this.face.x, y: this.face.y, width: this.face.width, height: this.face.height},
+        roi: this.roiRect(this.face),
+      }}));
     } else {
+      if (this.faceValid) this.dispatchEvent(new CustomEvent('face', {detail: {found: false, tCapture: detectStart}}));
       console.log("No faces");
       this.invalidateFace();
     }
     faces.delete();
+  }
+  // Forehead ROI of a face box, as drawn by makeMask
+  roiRect(face) {
+    let x = Math.round(face.x + 0.3 * face.width), y = Math.round(face.y + 0.1 * face.height);
+    return {x, y, width: Math.round(face.x + 0.7 * face.width) - x,
+      height: Math.round(face.y + 0.25 * face.height) - y};
   }
   // Make ROI mask from face
   makeMask(frameGray, face) {
@@ -367,19 +398,20 @@ export class Heartbeat {
         this.drawBPM(bpm, rmssd);
 
         // Record realtime measurements
+        let m = this.perf;
         let updateEnd = performance.now();
-        if (this.stats.lastUpdateTime !== null) {
-          pushStat(this.stats.updateIntervals, updateEnd - this.stats.lastUpdateTime);
-        }
-        this.stats.lastUpdateTime = updateEnd;
-        pushStat(this.stats.updateProcessTimes, updateEnd - rppgStart);
-        pushStat(this.stats.dataAges, updateEnd - this.lastSampleTime);
-        this.stats.bpm = bpm;
-        this.stats.bpmResolution = fps / signal.rows * SEC_PER_MIN;
-        this.stats.rmssd = rmssd;
-        this.stats.estimatorFps = fps;
-        this.stats.windowSec = (this.timestamps[this.timestamps.length-1] -
-          this.timestamps[0]) / MSEC_PER_SEC;
+        let windowMs = this.timestamps[this.timestamps.length-1] - this.timestamps[0];
+        m.add('dsp_ms', updateEnd - rppgStart);
+        m.tick('estimate_hz', updateEnd);
+        m.add('capture_to_bpm_ms', updateEnd - this.lastSampleTime);
+        m.set('window_s', windowMs / MSEC_PER_SEC);
+        m.set('sample_hz', (this.timestamps.length - 1) / windowMs * MSEC_PER_SEC);
+        m.set('bpm_resolution', fps / signal.rows * SEC_PER_MIN);
+        m.once('t_first_bpm_s', (updateEnd - this.faceTime) / MSEC_PER_SEC);
+        this.dispatchEvent(new CustomEvent('bpm', {detail: {
+          bpm, bpmIbi: null, snrDb: null, reliable: true, rmssd,
+          tCapture: this.lastSampleTime, tEmit: updateEnd, windowS: windowMs / MSEC_PER_SEC,
+        }}));
       }
       signal.delete();
     } else {
@@ -578,6 +610,7 @@ export class Heartbeat {
   stop() {
     clearInterval(this.rppgTimer);
     clearInterval(this.scanTimer);
+    clearInterval(this.housekeepingTimer);
     if (this.webcam) {
       this.webcamVideoElement.pause();
       this.webcamVideoElement.srcObject = null;

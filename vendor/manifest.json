@@ -1,0 +1,7 @@
+{
+  "opencv.js@3.4.20/opencv.js": {
+    "source": "https://docs.opencv.org/3.4.20/opencv.js",
+    "license": "Apache-2.0",
+    "integrity": "sha384-1rZMCVw5pOKs9Rx3Xla/6PPsPp2UDTAuSRyjHscSdU+VdQRHVCE49TGLrnCWM8eU"
+  }
+}

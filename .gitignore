@@ -1,0 +1,3 @@
+node_modules/
+profile/results/
+test/fixtures/video/*.y4m
