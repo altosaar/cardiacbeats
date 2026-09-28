@@ -1,7 +1,7 @@
 // Tier-2 video fixture: a CC0 portrait (test/fixtures/video/README.md) whose
 // skin polygon has its green channel multiplied by 1 + a·sin(2πft), with a
 // slow luminance drift. Frames are drawn by index, so frame i always has the
-// same content; the canvas is delivered as a MediaStream via captureStream.
+// same content.
 //
 //   const fx = await syntheticFace({variant: 'strong', bpm: 72});
 //   video.srcObject = fx.stream;  ...  fx.truth.beatTimes()  ...  fx.stop();
@@ -25,7 +25,6 @@ export const VARIANTS = {
 };
 
 const DRIFT = 0.03;        // Peak luminance drift, fraction
-const DRIFT_PERIOD_S = 40;
 
 function loadImage(url) {
   return new Promise((resolve, reject) => {
@@ -43,7 +42,10 @@ function canvas2d(w, h, opts) {
   return [c, c.getContext('2d', opts)];
 }
 
-export async function syntheticFace({variant = 'strong', bpm = 72, fps = 30} = {}) {
+// The frame renderer: draw(i) paints frame i onto `canvas`. Per frame it
+// uploads only the skin's bounding box, to keep the fixture's own main
+// thread cost small next to the engine's.
+export async function createFrames({variant = 'strong', bpm = 72, fps = 30, driftPeriodS = 40} = {}) {
   const v = VARIANTS[variant];
   if (!v) throw new Error(`Unknown variant ${variant}`);
   const img = await loadImage(new URL('video/portrait.jpg', import.meta.url).href);
@@ -62,35 +64,47 @@ export async function syntheticFace({variant = 'strong', bpm = 72, fps = 30} = {
   for (let p = 0; p < WIDTH * HEIGHT; p++) if (mask[p * 4 + 3] > 127) skin.push(p * 4 + 1);
   const skinIdx = Int32Array.from(skin);
   const baseGreen = Uint8ClampedArray.from(skinIdx, i => base.data[i]);
+  const xs = SKIN_POLYGON.map(p => p[0]), ys = SKIN_POLYGON.map(p => p[1]);
+  const [bx, by] = [Math.min(...xs), Math.min(...ys)];
+  const [bw, bh] = [Math.max(...xs) - bx + 1, Math.max(...ys) - by + 1];
 
   const [frameCanvas, frameCtx] = canvas2d(WIDTH, HEIGHT);
-  const [outCanvas, outCtx] = canvas2d(WIDTH, HEIGHT);
+  const [canvas, ctx] = canvas2d(WIDTH, HEIGHT);
   const work = new ImageData(new Uint8ClampedArray(base.data), WIDTH, HEIGHT);
   const f = bpm / 60;
+  let faceDrawn = false;
 
   function draw(i) {
     const t = i / fps;
-    const shown = t >= (v.appearsAtS ?? 0);
-    if (shown) {
+    if (t >= (v.appearsAtS ?? 0)) {
       const gain = 1 + v.amplitude * Math.sin(2 * Math.PI * f * t);
       const d = work.data;
       for (let k = 0; k < skinIdx.length; k++) d[skinIdx[k]] = baseGreen[k] * gain + 0.5;
-      frameCtx.putImageData(work, 0, 0);
+      if (faceDrawn) frameCtx.putImageData(work, 0, 0, bx, by, bw, bh);
+      else frameCtx.putImageData(work, 0, 0);
+      faceDrawn = true;
     } else {
       // Background only: the whiteboard corner of the portrait, stretched
       frameCtx.drawImage(img, 480 / 640 * img.naturalWidth, 0, img.naturalWidth / 4,
         img.naturalHeight / 4, 0, 0, WIDTH, HEIGHT);
+      faceDrawn = false;
     }
     const s = v.motionPx ? v.motionPx * Math.sin(2 * Math.PI * v.motionHz * t) : 0;
-    outCtx.fillStyle = '#000';
-    outCtx.fillRect(0, 0, WIDTH, HEIGHT);
-    outCtx.drawImage(frameCanvas, Math.round(s), Math.round(s));
-    const drift = DRIFT * (0.5 - 0.5 * Math.cos(2 * Math.PI * t / DRIFT_PERIOD_S));
-    outCtx.fillStyle = `rgba(0,0,0,${drift})`;
-    outCtx.fillRect(0, 0, WIDTH, HEIGHT);
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    ctx.drawImage(frameCanvas, Math.round(s), Math.round(s));
+    const drift = DRIFT * (0.5 - 0.5 * Math.cos(2 * Math.PI * t / driftPeriodS));
+    ctx.fillStyle = `rgba(0,0,0,${drift})`;
+    ctx.fillRect(0, 0, WIDTH, HEIGHT);
   }
 
-  // Draw frame i at t0 + i/fps
+  return {canvas, draw, f, variant: v};
+}
+
+// The fixture as a live MediaStream: frame i is drawn at t0 + i/fps
+export async function syntheticFace({variant = 'strong', bpm = 72, fps = 30} = {}) {
+  const frames = await createFrames({variant, bpm, fps});
+  const {canvas, draw, f, variant: v} = frames;
   let t0 = null, last = -1;
   function tick() {
     const now = performance.now();
@@ -101,14 +115,16 @@ export async function syntheticFace({variant = 'strong', bpm = 72, fps = 30} = {
     last = i;
   }
   draw(0);
-  const stream = outCanvas.captureStream();
+  // No rate cap: Firefox's captureStream(30) drops frames drawn a hair
+  // under 33.3 ms apart
+  const stream = canvas.captureStream();
   const timer = setInterval(tick, 1000 / fps / 3);
   tick();
 
   return {
     stream,
     variant,
-    canvas: outCanvas,
+    canvas,
     truth: {
       bpm,
       skinPolygon: SKIN_POLYGON,

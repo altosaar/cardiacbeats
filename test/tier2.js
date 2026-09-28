@@ -2,7 +2,7 @@
 // functions, shared by the Node harness and the in-page self-test.
 //
 // run = {
-//   variant, truth: {bpm, skinPolygon, motionPx, t0, appearsAt, beats: [ms]},
+//   variant, truth: {bpm, skinPolygon, motionPx, t0, appearsAt (null if unknown), beats: [ms]},
 //   events: [{type: 'bpm'|'beat'|'face', detail}], windowS, snapshot, budgets
 // }
 
@@ -54,6 +54,21 @@ export function matchBeats(detected, truth, periodMs) {
   return {errors, falseBeats, matched: matched.size};
 }
 
+// Beat times on a steady grid at `bpm`, in phase with the detected beats
+// (for a source whose start time is unknown, like the fake camera)
+export function alignedGrid(detected, bpm, from, to) {
+  const period = 60000 / bpm;
+  let c = 0, s = 0;
+  for (const t of detected) {
+    c += Math.cos(2 * Math.PI * t / period);
+    s += Math.sin(2 * Math.PI * t / period);
+  }
+  const phase = Math.atan2(s, c) / (2 * Math.PI) * period;
+  const grid = [];
+  for (let t = phase + Math.ceil((from - phase) / period) * period; t <= to; t += period) grid.push(t);
+  return grid;
+}
+
 export function assessTier2(run) {
   const {variant, truth, events, windowS, snapshot, budgets} = run;
   const results = [];
@@ -67,8 +82,11 @@ export function assessTier2(run) {
     const reliable = bpms.filter(e => e.detail.reliable).length;
     check('never reliable=true', reliable === 0, `${reliable} of ${bpms.length} reliable`);
   } else {
-    const found = faces.length ? faces[0].detail.tCapture - truth.appearsAt : Infinity;
-    check('face within 1 s', found <= 1000, `${found.toFixed(0)} ms`);
+    // appearsAt is unknown for the fake camera; t_face_s covers it there
+    if (truth.appearsAt !== null) {
+      const found = faces.length ? faces[0].detail.tCapture - truth.appearsAt : Infinity;
+      check('face within 1 s', found <= 1000, `${found.toFixed(0)} ms`);
+    }
 
     // Shift the polygon by the fixture's motion at each ROI's capture time
     const worst = Math.min(...faces.filter(e => e.detail.roi).map(e => {

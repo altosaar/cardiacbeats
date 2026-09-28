@@ -17,17 +17,19 @@
 
 import {mkdtemp, mkdir, readFile, writeFile, rm, access, cp} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
-import {tmpdir} from 'node:os';
+import {tmpdir, platform, arch, cpus} from 'node:os';
 import {join, dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {chromium, firefox} from 'playwright';
 import {serve} from './serve.mjs';
-import {assessTier2} from './tier2.js';
+import {assessTier2, alignedGrid} from './tier2.js';
+import {SKIN_POLYGON} from './fixtures/synthetic-face.js';
 
 const REPO = join(dirname(fileURLToPath(import.meta.url)), '..');
 const WINDOW_S = 6;
 const REGRESSION_METRICS = ['frame_task_ms', 'detect_ms', 'dsp_ms'];
 const REGRESSION_LIMIT = 1.2;
+const MACHINE = `${platform()}-${arch()} ${cpus()[0]?.model.trim()}`;
 
 function parseArgs() {
   const opts = {browser: 'chrome', fixture: 'strong', flags: '', seconds: 60, warmup: 10,
@@ -67,15 +69,15 @@ async function launch(opts, y4m) {
   return chromium.launch({headless, args, ...(opts.browser === 'chrome' ? {channel: 'chrome'} : {})});
 }
 
-// Runs in the page before any page script: record engine events and, for
+// Runs in the page before any page script: stream engine events to the
+// harness (so recording them does not grow the page's heap) and, for
 // tier-2 fixtures, serve the synthetic face from getUserMedia
 function initScript({variant, bpm}) {
-  window.__events = [];
   const keep = (key, value) => (Array.isArray(value) && value.length > 16) || ArrayBuffer.isView(value) ? undefined : value;
   (function attach() {
     if (!window.hr) return setTimeout(attach, 20);
     for (const type of ['bpm', 'beat', 'face']) {
-      window.hr.addEventListener(type, e => window.__events.push({type, detail: JSON.parse(JSON.stringify(e.detail, keep))}));
+      window.hr.addEventListener(type, e => window.__record(type, JSON.stringify(e.detail, keep)));
     }
   })();
   if (variant) {
@@ -116,6 +118,7 @@ async function run(opts) {
   }
   const commit = git(['rev-parse', '--short', 'HEAD'], root) + (opts.ref ? '' : git(['status', '--porcelain']) ? '+dirty' : '');
   const tier2 = !['camera', 'tier1'].includes(opts.fixture);
+  const camera = opts.fixture === 'camera';
   let y4m = null;
   if (opts.fixture === 'camera') {
     y4m = resolve(REPO, 'test', 'fixtures', 'video', 'strong.y4m');
@@ -127,13 +130,17 @@ async function run(opts) {
     const context = await browser.newContext(opts.browser === 'firefox' ? {} : {permissions: ['camera']});
     await context.addInitScript(initScript, {variant: tier2 ? opts.fixture : null, bpm: opts.bpm});
     const page = await context.newPage();
+    const events = [];
+    await page.exposeFunction('__record', (type, detail) => { events.push({type, detail: JSON.parse(detail)}); });
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
     page.on('console', m => {
-      if (m.type() === 'error' && !m.text().startsWith('Failed to load resource')) errors.push(m.text());
+      // MediaPipe's wasm logs its INFO lines to stderr, which lands in console.error
+      if (m.type() === 'error' && !/^(Failed to load resource|INFO: )/.test(m.text())) errors.push(m.text());
       if (process.env.DEBUG) console.log('[page]', m.text());
     });
-    page.on('response', r => { if (r.status() >= 400 && !r.url().endsWith('/favicon.ico')) errors.push(`${r.status()} ${r.url()}`); });
+    // The page looks for .git/HEAD to show the commit; a --ref checkout has no .git directory
+    page.on('response', r => { if (r.status() >= 400 && !/\/(favicon\.ico|\.git\/.*)$/.test(r.url())) errors.push(`${r.status()} ${r.url()}`); });
 
     const query = new URLSearchParams(opts.flags ? opts.flags.split(',').map(kv => kv.split('=')) : []);
     query.set('record', '1');
@@ -181,7 +188,6 @@ async function run(opts) {
     if (opts.screenshot) await page.screenshot({path: resolve(opts.screenshot), fullPage: true});
     const data = await page.evaluate(() => ({
       snapshot: window.hr.metrics(),
-      events: window.__events,
       truth: window.__fixture && {
         bpm: window.__fixture.truth.bpm,
         skinPolygon: window.__fixture.truth.skinPolygon,
@@ -192,11 +198,23 @@ async function run(opts) {
       },
       userAgent: navigator.userAgent,
       isolated: window.crossOriginIsolated,
+      now: performance.now(),
     }));
+    data.events = events;
     const snapshot = {...data.snapshot, ...startup};
+    // Cold start from navigation (performance.now() origin), comparable
+    // across engines that start their clocks at different points
+    const first = type => data.events.find(e => e.type === type && (type !== 'face' || e.detail.found))?.detail;
+    const fromLoad = {faceS: first('face')?.tCapture / 1000, bpmS: first('bpm')?.tEmit / 1000};
     const budgets = opts.budgets === 'none' ? {} : JSON.parse(await readFile(resolve(REPO, opts.budgets), 'utf8'));
-    const assertions = tier2
-      ? assessTier2({variant: opts.fixture, truth: data.truth, events: data.events, windowS: WINDOW_S, snapshot, budgets})
+    if (camera) {
+      // The fake camera loops strong.y4m: 72 BPM, no motion, start unknown
+      const peaks = data.events.filter(e => e.type === 'beat').map(e => e.detail.tPeak);
+      data.truth = {bpm: opts.bpm, skinPolygon: SKIN_POLYGON, motionPx: 0, t0: 0, appearsAt: null,
+        beats: alignedGrid(peaks, opts.bpm, 0, data.now)};
+    }
+    const assertions = tier2 || camera
+      ? assessTier2({variant: camera ? 'strong' : opts.fixture, truth: data.truth, events: data.events, windowS: WINDOW_S, snapshot, budgets})
       : [];
     const growth = (a, b) => a === null || b === null ? null : (b - a) / opts.seconds * 600;
     const heapResult = {before: heapBefore, after: heapAfter,
@@ -205,7 +223,12 @@ async function run(opts) {
       if (g !== null && opts.budgets !== 'none') assertions.push({name: `${name} heap growth ≤ 1 MB / 10 min`, pass: g <= 1, value: +g.toFixed(2)});
     }
     if (opts.baseline) {
-      const base = JSON.parse(await readFile(resolve(REPO, opts.baseline), 'utf8'))[opts.browser] || {};
+      let base = JSON.parse(await readFile(resolve(REPO, opts.baseline), 'utf8'))[opts.browser] || {};
+      // Timings from another machine say nothing about a regression here
+      if (base.machine !== MACHINE) {
+        console.log(`baseline for ${opts.browser} was recorded on ${base.machine || 'nothing'}, not ${MACHINE}; regression check skipped`);
+        base = {};
+      }
       for (const m of REGRESSION_METRICS) {
         if (base[m] === undefined || !snapshot[m]) continue;
         assertions.push({name: `${m}.p95 ≤ ${REGRESSION_LIMIT} × baseline ${base[m].toFixed(3)}`,
@@ -215,7 +238,7 @@ async function run(opts) {
     return {
       browser: opts.browser, version: browser.version(), userAgent: data.userAgent, crossOriginIsolated: data.isolated,
       commit, ref: opts.ref, fixture: opts.fixture, flags: opts.flags, seconds: opts.seconds, warmup: opts.warmup,
-      date: new Date().toISOString(), snapshot, heap: heapResult, cpu, assertions,
+      date: new Date().toISOString(), snapshot, fromLoad, heap: heapResult, cpu, assertions,
       counts: Object.fromEntries(['bpm', 'beat', 'face'].map(t => [t, data.events.filter(e => e.type === t).length])),
       errors,
     };
@@ -241,6 +264,7 @@ function print(r) {
   if (r.digest) console.log(`output digest ${r.digest}`);
   else console.log(`heap growth per 10 min: js ${js === null ? 'n/a' : js.toFixed(2) + ' MB'}, wasm ${wasm === null ? 'n/a' : wasm.toFixed(2) + ' MB'}`);
   console.log(`events: ${JSON.stringify(r.counts)}`);
+  if (r.fromLoad) console.log(`from page load: first face ${r.fromLoad.faceS?.toFixed(2)} s, first bpm ${r.fromLoad.bpmS?.toFixed(2)} s`);
   if (r.cpu) console.log(`main thread busy ${r.cpu.busyPct} %; top: ${r.cpu.top.slice(0, 4).map(t => `${t.name} ${t.pct} %`).join(', ')}`);
   for (const a of r.assertions) console.log(`${a.pass ? 'PASS' : 'FAIL'}  ${a.name}  (${a.value})`);
   if (r.errors.length) console.log('page errors:', r.errors.slice(0, 5));
@@ -259,6 +283,7 @@ if (opts.writeBaseline) {
   const base = JSON.parse(await readFile(path, 'utf8').catch(() => '{}'));
   base[opts.browser] = Object.fromEntries(REGRESSION_METRICS.filter(m => result.snapshot[m]).map(m => [m, result.snapshot[m].p95]));
   base[opts.browser].commit = result.commit;
+  base[opts.browser].machine = MACHINE;
   await writeFile(path, JSON.stringify(base, null, 2) + '\n');
   console.log(`updated ${path}`);
 }

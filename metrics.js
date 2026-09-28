@@ -6,6 +6,7 @@
 
 const RING = 150;
 const RATE_SPAN_MS = 5000;
+const BUCKET = Math.log(1.01);
 
 // name, group, label, unit. Order is the panel's table order.
 export const METRICS = [
@@ -16,6 +17,7 @@ export const METRICS = [
   ['frame_task_ms', 'capture', 'frame task', 'ms'],
   ['long_tasks_per_min', 'capture', 'long tasks', '/min'],
   ['detect_ms', 'detect', 'detect', 'ms'],
+  ['detect_prep_ms', 'detect', 'downscale', 'ms'],
   ['detect_hz', 'detect', 'detect rate', 'Hz'],
   ['face_age_ms', 'detect', 'face age', 'ms'],
   ['dsp_ms', 'dsp', 'dsp', 'ms'],
@@ -38,21 +40,36 @@ export const METRICS = [
   ['download_kb', 'startup', 'download', 'KB'],
 ];
 
+// Recent values in a ring; with keepAll, also a histogram of every value
+// in 1 % log buckets (constant memory, percentiles within 1 %)
 class Ring {
   constructor(keepAll) {
     this.values = new Float64Array(RING);
     this.n = 0;
     this.max = -Infinity;
-    this.all = keepAll ? [] : null;
+    this.hist = keepAll ? new Map() : null;
   }
   push(v) {
     this.values[this.n++ % RING] = v;
     if (v > this.max) this.max = v;
-    if (this.all) this.all.push(v);
+    if (this.hist) {
+      const b = v === 0 ? 0 : Math.sign(v) * (1 + Math.round(Math.log(Math.max(Math.abs(v) * 1e6, 1)) / BUCKET));
+      this.hist.set(b, (this.hist.get(b) || 0) + 1);
+    }
   }
   stats() {
-    const src = this.all || this.values.subarray(0, Math.min(this.n, RING));
-    const sorted = Float64Array.from(src).sort();
+    if (this.hist) {
+      const buckets = [...this.hist].sort((a, b) => a[0] - b[0]);
+      const q = p => {
+        let seen = 0;
+        for (const [b, c] of buckets) {
+          seen += c;
+          if (seen > p * this.n) return b === 0 ? 0 : Math.sign(b) * Math.exp((Math.abs(b) - 1) * BUCKET) / 1e6;
+        }
+      };
+      return {p50: q(0.5), p95: q(0.95), max: this.max, n: this.n};
+    }
+    const sorted = Float64Array.from(this.values.subarray(0, Math.min(this.n, RING))).sort();
     const q = p => sorted[Math.min(sorted.length - 1, Math.floor(p * sorted.length))];
     return {p50: q(0.5), p95: q(0.95), max: this.max, n: this.n};
   }
