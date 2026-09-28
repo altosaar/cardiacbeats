@@ -39,7 +39,7 @@ td.bar > div { height: 8px; background: currentColor; }
 .plot.wave { height: 96px; }
 .plot.spectrum { height: 96px; }
 .plot.strip { height: 128px; }
-.log { margin: 0; padding: 4px 8px; height: calc(12 * 1.25em + 8px); overflow: hidden; }
+.log { margin: 0; padding: 4px 8px; height: calc(12 * 1.25em + 8px); overflow-y: auto; }
 
 @media (max-width: 480px) {
   .numbers { grid-template-columns: repeat(2, 1fr); }

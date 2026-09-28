@@ -9,7 +9,7 @@ import {METRICS, checkBudgets} from './metrics.js';
 
 const TEXT_MS = 250;
 const STRIP_S = 60;
-const LOG_LINES = 12;
+const LOG_HISTORY = 500;
 const SPECTRUM_BPM = [42, 240];
 const STRIP_METRICS = [['frame_task_ms', 'p95', 'FRAME'], ['capture_to_bpm_ms', 'p95', 'BPM'], ['beat_latency_ms', 'p95', 'BEAT']];
 const DASHES = [[], [4, 3], [1, 2]];
@@ -142,8 +142,24 @@ export class Panel {
   log(line) {
     const t = (performance.now() / 1000).toFixed(1).padStart(7);
     this.lines.push(`${t}  ${line}`);
-    if (this.lines.length > LOG_LINES) this.lines.shift();
+    if (this.lines.length > LOG_HISTORY) this.lines.shift();
     this.logEl.textContent = this.lines.join('\n');
+    this.logEl.scrollTop = this.logEl.scrollHeight;
+  }
+
+  // A header button that copies text to the clipboard
+  offer(label, text) {
+    this.offerButton?.remove();
+    this.offerButton = el('button', {}, label);
+    this.offerButton.onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(text);
+        this.log(`${label} copied`);
+      } catch {
+        open(URL.createObjectURL(new Blob([text], {type: 'application/json'})));
+      }
+    };
+    this.selfTestButton.after(this.offerButton);
   }
 
   onBeat(d) {
