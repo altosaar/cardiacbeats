@@ -1,6 +1,7 @@
-// Metrics panel: waveform, spectrum, latency strip, beat clock
-// (panel-clock.js), then video with overlay, big numbers, metrics table and event log. Plain
-// DOM plus canvases, all drawn in one requestAnimationFrame loop.
+// Metrics panel: waveform, spectrum, latency strip and beat clock
+// (panel-clock.js), then video with overlay, big numbers, metrics table
+// and event log. Plain DOM plus canvases, all drawn in one
+// requestAnimationFrame loop.
 //
 // Works with any engine that dispatches `bpm`, `beat` and `face` events,
 // returns a snapshot from metrics(), and exposes its Metrics store as
