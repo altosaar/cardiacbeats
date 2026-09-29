@@ -1,12 +1,14 @@
 # cardiacbeats
 
-Video-based pulse rate monitoring (rPPG) in the browser, as two
-timestamped streams for music: a `beat` event per detected pulse and a
-continuous `bpm`, with every stage measured and shown on screen.
+Video-based pulse rate monitoring (rPPG) in the browser, as timestamped
+streams for music: a `beat` event per detected pulse, a continuous `bpm`,
+and a `tick` stream from a beat clock that keeps going through dropouts,
+with every stage measured and shown on screen.
 
 It started as a copy of [heartbeat-js](https://github.com/prouast/heartbeat-js)
 by Philipp Rouast (tag `v0.1.0`); `spec.md` is the v2 plan and its ledger,
-`architecture.md` the analysis of v0.1.0.
+`spec-v2.1-beatclock.md` the beat clock addendum, `architecture.md` the
+analysis of v0.1.0.
 
 ## Running locally
 
@@ -28,6 +30,9 @@ URL flags, for A/B comparisons while watching the latency strip:
 | `method` | `green`, `pos`, `chrom` (A11, pending real recordings) | `green` |
 | `compat` | `1` runs the v0.1.0 estimator (one-bin resolution) | off |
 | `selftest` | `1` runs the self-test on load | off |
+| `clock` | `raw` (reliable peaks as measured, v2), `hold`, `ema`, `kalman` (v2.1 beat clock) | `raw` |
+| `trackdelay` | Track Delay in ms, −300 to +300, negative is early; else the last value set on this browser | `0` |
+| `unreliable` | `1`: the clock also uses unreliable beats, at 80 ms sd | off |
 | `record` | `1` keeps whole-run percentiles (the harness sets it) | off |
 
 ## Using the engine
@@ -36,21 +41,28 @@ URL flags, for A/B comparisons while watching the latency strip:
 import {HeartRateEngine} from './cardiacbeats.js';
 import {connectTone} from './tone-adapter.js';
 
-const hr = new HeartRateEngine({video});          // flags as above, e.g. {method: 'green'}
+const hr = new HeartRateEngine({video, clock: 'kalman'}); // flags as above, trackDelayMs for trackdelay
 await Tone.start();                               // same user gesture as the camera
 await hr.start(await navigator.mediaDevices.getUserMedia({video: {width: 640, height: 480, frameRate: 30}}));
-connectTone(hr, Tone);                            // transport follows the rate, a kick on each predicted beat
+connectTone(hr, Tone);                            // transport follows the rate, a kick on each tick
 
 hr.addEventListener('bpm', ({detail: d}) => {});  // {bpm, bpmIbi, snrDb, reliable, tCapture, tEmit, windowS, wave, spectrum}
 hr.addEventListener('beat', ({detail: d}) => {}); // {tPeak, tEmit, ibiMs, bpmInstant, confidence, tNextPredicted, reliable}
-hr.addEventListener('face', ({detail: d}) => {}); // {found, tCapture, box, keypoints, roi}
+hr.addEventListener('face', ({detail: d}) => {}); // {found, tCapture, box, keypoints, rois}
+hr.addEventListener('tick', ({detail: d}) => {}); // {n, tTick, tPlay, bpm, sigmaBpm, sigmaPhaseMs, locked, source}
+hr.addEventListener('clock', ({detail: d}) => {});// a measurement the clock accepted, with its belief before and after
+hr.setFlags({clock: 'ema', trackDelayMs: -120});  // hot-swap; the clock keeps its phase and rate
 hr.toAudioTime(d.tNextPredicted);                 // performance.now() ms to AudioContext seconds
 hr.metrics();                                     // the live metrics snapshot
 await hr.selfTest();                              // {results, metrics}
 ```
 
 All times are `performance.now()` milliseconds; samples are stamped with
-the camera's `captureTime`. The engine has no dependencies and never
+the camera's `captureTime`. A `tick` arrives at most 350 ms before its
+`tTick`, never twice for one index `n` and never within 250 ms of the last;
+schedule audio at `tPlay` (`tTick` plus the Track Delay). With `clock:
+'raw'` the ticks are the reliable peaks themselves, after the fact, and the
+Tone adapter keeps playing v2's `tNextPredicted` instead. The engine has no dependencies and never
 imports Tone.js; `tone-adapter.js` is the only module that touches it.
 
 ## How it works
@@ -61,7 +73,11 @@ canvas where WebCodecs is missing), pushes one sample, estimates the rate
 and feeds the beat detector: 0.9 ms at p95 in Chrome and 1.1 ms in Firefox
 on an M1 Max. Face
 detection runs in a module worker at about 6 Hz and answers with geometry
-stamped with its frame's capture time.
+stamped with its frame's capture time. The beat clock (`beatclock.js`)
+takes every `beat` and `bpm`, advances once per frame, face or not, and
+commits ticks ahead of time: `kalman` is a two-state filter on phase and
+rate whose uncertainty grows while it coasts; `hold` and `ema` are the same
+loop with fixed gains.
 
 | File | Role |
 | --- | --- |
@@ -70,8 +86,10 @@ stamped with its frame's capture time.
 | `detector-worker.js`, `detectors/` | BlazeFace (MediaPipe Tasks, CPU wasm) and the Haar cascade fallback |
 | `dsp.js` | Estimator on typed arrays: detrend (banded solve), Hann, spectrum, SNR; POS/CHROM |
 | `beats.js` | Band-pass, peak picking, beat timing, next-beat prediction |
+| `beatclock.js`, `tickstats.js` | Beat clock (`raw`, `hold`, `ema`, `kalman`) and its metrics |
 | `metrics.js`, `budgets/` | Metric rings, rates and budgets |
-| `panel.js`, `panel.css` | The metrics panel |
+| `panel.js`, `panel-clock.js`, `panel.css` | The metrics panel; zone 9 is the beat clock (tabs, belief, tracking, phase strip, Track Delay) |
+| `proto/` | The beat clock on a simulated heart, with clicks to tune the Track Delay by ear (`/proto/`) |
 | `tone-adapter.js` | Tone.js mapping (transport rate, instrument on each beat) |
 | `vendor/` | Pinned, self-hosted dependencies, hashed in `vendor/manifest.json` |
 
@@ -83,15 +101,20 @@ node test/tier1.mjs                           # signal fixtures in Node
 node test/harness.mjs --browser chrome --fixture strong --seconds 60
 node test/harness.mjs --browser firefox --fixture tier1
 node test/make-y4m.mjs && node test/harness.mjs --browser chrome --fixture camera
+node test/harness.mjs --browser chrome --fixture flicker --flags clock=kalman
+node test/beatclock-sim.mjs                   # the four clocks on the simulator (300 s, 60 % reliable, seed 7)
 node test/verify-vendor.mjs
 ```
 
 - Tier 1: `test/fixtures/signal/` traces from a seeded generator, with
   goldens from the unmodified v0.1.0 estimator (`test/make-golden.mjs`,
-  run once). The compat mode must keep matching them.
+  run once). The compat mode must keep matching them. The `dropout_*`
+  traces switch the pulse off; every clock replays each trace's events
+  (`test/clock-checks.js`).
 - Tier 2: a synthetic face video (`test/fixtures/synthetic-face.js`, CC0
   portrait) with a known pulse, in variants `strong`, `weak`, `motion`,
-  `appears_at_5s`, `noface`, plus `camera` for Chrome's fake camera.
+  `appears_at_5s`, `noface`, `flicker` (pulse off for 8 s twice), plus
+  `camera` for Chrome's fake camera.
 - Tier 3: real recordings with a pulse-oximeter reading. Not recorded yet.
 
 The harness runs Chrome or Firefox, asserts the fixture's expectations and
