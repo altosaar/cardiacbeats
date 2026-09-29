@@ -31,7 +31,7 @@ URL flags, for A/B comparisons while watching the latency strip:
 | `method` | `green`, `pos`, `chrom` (A11, pending real recordings) | `green` |
 | `compat` | `1` runs the v0.1.0 estimator (one-bin resolution) | off |
 | `selftest` | `1` runs the self-test on load | off |
-| `clock` | `raw` (reliable peaks as measured, v2), `hold`, `ema`, `kalman` (v2.1 beat clock) | `raw` |
+| `clock` | `raw` (reliable peaks as measured, v2), `hold`, `ema`, `kalman` (v2.1 beat clock) | `kalman` |
 | `trackdelay` | Track Delay in ms, −300 to +300, negative is early; else the last value set on this browser | `0` |
 | `unreliable` | `0`: the clock ignores unreliable beats (by default it uses them, at 80 ms sd) | on |
 | `blink` | `ear` (eye aspect ratio), `shape` (the landmarker's eyeBlink scores), `0` (off): blinks play a closed hi-hat (A16, pending a real face) | `ear` |

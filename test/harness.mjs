@@ -236,7 +236,7 @@ async function run(opts) {
       data.truth = {bpm: opts.bpm, skinPolygon: SKIN_POLYGON, motionPx: 0, t0: 0, appearsAt: null,
         beats: alignedGrid(peaks, opts.bpm, 0, data.now)};
     }
-    const clock = query.get('clock') || 'raw';
+    const clock = query.get('clock') || 'kalman';
     const blink = {0: false, shape: 'shape'}[query.get('blink')] ?? 'ear';
     const assertions = tier2 || camera
       ? assessTier2({variant: camera ? 'strong' : opts.fixture, truth: data.truth, events: data.events, windowS: WINDOW_S,
