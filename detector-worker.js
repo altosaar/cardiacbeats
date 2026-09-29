@@ -1,7 +1,9 @@
 // Face detector worker: hosts one detector module and answers each frame
-// with the face (or null), stamped with that frame's capture time.
+// with the face (or null), stamped with that frame's capture time. The
+// landmarker (A16) gets a worker of its own: MediaPipe runs one task per
+// wasm instance.
 
-import {detectScaled, warmUp} from './detectors/scale.js';
+import {detectScaled, detectFull, warmUp} from './detectors/scale.js';
 
 let detector = null;
 
@@ -17,6 +19,7 @@ self.onmessage = async ({data}) => {
       self.postMessage({type: 'error', message: String(e?.message || e)});
     }
   } else if (data.type === 'detect') {
-    self.postMessage({type: 'face', captureTime: data.captureTime, ...await detectScaled(detector, data.bitmap)});
+    const result = detector.fullFrame ? detectFull(detector, data.bitmap) : await detectScaled(detector, data.bitmap);
+    self.postMessage({type: 'face', captureTime: data.captureTime, ...result});
   }
 };

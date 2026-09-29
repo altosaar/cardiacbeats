@@ -19,6 +19,16 @@ export async function detectScaled(detector, bitmap) {
   return {face, scale, detectMs: end - inference, prepMs: inference - start};
 }
 
+// The landmarker (A16) needs the eyes' pixels: it sees the full frame.
+// Returns {face, scale, detectMs, prepMs} as detectScaled does.
+export function detectFull(detector, bitmap) {
+  const start = performance.now();
+  const face = detector.detect(bitmap);
+  const end = performance.now();
+  bitmap.close();
+  return {face, scale: 1, detectMs: end - start, prepMs: 0};
+}
+
 // One inference on a blank frame, so the first real one is not slow
 export function warmUp(detector) {
   const canvas = new OffscreenCanvas(WIDTH, WIDTH * 3 / 4);

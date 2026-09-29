@@ -1,9 +1,10 @@
 // Tone.js adapter: the rate drives the transport, and each tick of the beat
-// clock triggers an instrument. The engine never imports Tone.js; pass the
-// namespace in.
+// clock triggers an instrument; with ?blink, blinks play a hi-hat. The
+// engine never imports Tone.js; pass the namespace in.
 //
 //   await Tone.start();
 //   const disconnect = connectTone(hr, Tone);
+//   const disconnectHat = connectBlinks(hr, Tone);
 
 const RAMP_S = 0.5;
 const RAMP_EVERY_MS = 1000;
@@ -64,4 +65,26 @@ export function connectTone(hr, Tone, {instrument, rate = 'ibi', schedule = 'pre
     hr.removeEventListener('beat', onBeat);
     hr.removeEventListener('tick', onTick);
   };
+}
+
+// Blinks (A16) as a closed hi-hat, played as soon as each close arrives (a
+// blink cannot be predicted). A wink is pitched by side, so each eye is
+// its own sound.
+const HAT = {harmonicity: 5.1, modulationIndex: 32, resonance: 7000, octaves: 1.5,
+  envelope: {attack: 0.001, decay: 0.04, release: 0.01}};
+const HAT_HZ = {both: 600, left: 800, right: 450};
+
+export function connectBlinks(hr, Tone, {hat} = {}) {
+  hat ??= new Tone.MetalSynth(HAT).toDestination();
+  hat.volume.value = -12;
+  // A held wink and a new close can arrive together; the synth takes one
+  // note at a time, so the second waits 10 ms
+  let last = 0;
+  const onBlink = ({detail: d}) => {
+    if (d.type !== 'close') return;
+    last = Math.max(Tone.now(), last + 0.01);
+    hat.triggerAttackRelease(HAT_HZ[d.eyes], 0.04, last);
+  };
+  hr.addEventListener('blink', onBlink);
+  return () => hr.removeEventListener('blink', onBlink);
 }

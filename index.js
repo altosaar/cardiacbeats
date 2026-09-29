@@ -4,12 +4,13 @@
 // thread), method=green|pos|chrom, compat=1 (v0.1.0 estimator),
 // clock=raw|hold|ema|kalman, trackdelay=<ms> (else the last value set on
 // this browser), unreliable=0 (the clock ignores unreliable beats),
-// selftest=1 (run the self-test on load), record=1 (whole-run percentiles).
+// blink=1|ear|shape (blinks play a closed hi-hat; 1 is ear), selftest=1 (run the
+// self-test on load), record=1 (whole-run percentiles).
 
 import {HeartRateEngine, DEFAULT_FLAGS} from './cardiacbeats.js';
 import {Panel} from './panel.js';
 import {TRACK_DELAY_KEY, TRACK_DELAY_RANGE} from './panel-clock.js';
-import {connectTone} from './tone-adapter.js';
+import {connectTone, connectBlinks} from './tone-adapter.js';
 
 const params = new URLSearchParams(location.search);
 // Track Delay: the URL, else this browser's last setting (a convenience)
@@ -24,6 +25,7 @@ const flags = {
   clock: params.get('clock') || DEFAULT_FLAGS.clock,
   trackDelayMs: Number.isFinite(delay) ? Math.max(TRACK_DELAY_RANGE[0], Math.min(TRACK_DELAY_RANGE[1], Math.round(delay))) : 0,
   unreliable: params.get('unreliable') !== '0',
+  blink: {1: 'ear', ear: 'ear', shape: 'shape'}[params.get('blink')] || false,
 };
 const budgets = await (await fetch(matchMedia('(pointer: coarse)').matches ? 'budgets/phone.json' : 'budgets/desktop.json')).json();
 const video = document.getElementById('webcam');
@@ -67,6 +69,10 @@ async function start() {
     await audio;
     connectTone(hr, Tone);
     panel.log(`audio on: a kick on each ${hr.flags.clock === 'raw' ? 'predicted beat' : 'tick'}`);
+    if (hr.flags.blink) {
+      connectBlinks(hr, Tone);
+      panel.log('blinks on: a closed hi-hat on each blink, pitched by side for a wink');
+    }
   } catch (e) {
     panel.log(`audio off: ${e.message}`);
   }

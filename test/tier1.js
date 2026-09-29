@@ -4,6 +4,9 @@
 import {estimate, latestPulse} from '../dsp.js';
 import {BeatDetector} from '../beats.js';
 import {CLOCKS, replayClock, reliableSpans, scoreClock, checkClock} from './clock-checks.js';
+import {BlinkDetector} from '../blinks.js';
+import {EYE_TRACES, eyeTrace} from './fixtures/eyes.js';
+import {scoreBlinks, checkBlinks} from './blink-checks.js';
 
 export const SIGNAL_FIXTURES = ['changing_rate', 'irregular_ibi', 'noise_only', 'sine_055', 'sine_072', 'sine_100', 'sine_150',
   'dropout_50', 'dropout_burst', 'step_72_96_dropout'];
@@ -207,6 +210,18 @@ export function runTier1(fixtures, {method = 'green', clockOptions = {}} = {}) {
       check(`new ${f.name}: reliable`, unreliable === 0, `${unreliable} of ${estimates.length} below ${SNR_RELIABLE_DB} dB`);
       checkBeats(f, detected, check);
     }
+  }
+  // Blinks (A16): the eye traces, one frame at a time as the engine feeds them
+  for (const name of EYE_TRACES) {
+    const f = eyeTrace(name);
+    const detector = new BlinkDetector(), events = [];
+    f.t.forEach((t, i) => {
+      for (const e of detector.push(t, f.samples[i])) {
+        events.push({...e, tEmit: t});
+        all.push(e.t, t);
+      }
+    });
+    checkBlinks(`blinks ${name}`, scoreBlinks(events, f.truth.blinks, f.fps), check, {fps: f.fps});
   }
   return {results, digest: digest(all), values: all, clockScores};
 }

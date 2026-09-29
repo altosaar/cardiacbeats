@@ -2,10 +2,10 @@
 // fixture's expectations and the metric budgets.
 //
 // Usage: node test/harness.mjs [--browser chrome|chromium|firefox]
-//   [--fixture strong|weak|motion|appears_at_5s|noface|flicker|camera|tier1|selftest] [--flags clock=kalman]
+//   [--fixture strong|weak|motion|appears_at_5s|noface|flicker|blink|camera|tier1|selftest] [--flags clock=kalman]
 //   [--seconds 60] [--warmup 10] [--budgets budgets/desktop.json|none]
 //   [--ref <git ref>] [--baseline results/baseline.json] [--write-baseline] [--headed]
-//   [--screenshot out.png] [--no-profile]
+//   [--screenshot out.png] [--events out.json] [--no-profile]
 //
 // Tier-2 fixtures replace getUserMedia with the synthetic face stream, so the
 // same run works in every browser and for every version of the page. The
@@ -36,7 +36,7 @@ const MACHINE = `${platform()}-${arch()} ${cpus()[0]?.model.trim()}`;
 function parseArgs() {
   const opts = {browser: 'chrome', fixture: 'strong', flags: '', seconds: 60, warmup: 10,
     budgets: 'budgets/desktop.json', ref: null, baseline: null, writeBaseline: false, headed: false, bpm: 72,
-    screenshot: null, noProfile: false};
+    screenshot: null, events: null, noProfile: false};
   const argv = process.argv.slice(2);
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i].replace(/^--/, '').replace(/-(\w)/g, (_, c) => c.toUpperCase());
@@ -78,7 +78,7 @@ function initScript({variant, bpm}) {
   const keep = (key, value) => (Array.isArray(value) && value.length > 16) || ArrayBuffer.isView(value) ? undefined : value;
   (function attach() {
     if (!window.hr) return setTimeout(attach, 20);
-    for (const type of ['bpm', 'beat', 'face', 'tick']) {
+    for (const type of ['bpm', 'beat', 'face', 'tick', 'eyes', 'blink']) {
       window.hr.addEventListener(type, e => window.__record(type, JSON.stringify(e.detail, keep)));
     }
   })();
@@ -216,12 +216,14 @@ async function run(opts) {
         t0: window.__fixture.truth.frameTime(0),
         appearsAt: window.__fixture.truth.appearsAt(),
         beats: window.__fixture.truth.beatTimes(),
+        blinks: window.__fixture.truth.blinks(),
       },
       userAgent: navigator.userAgent,
       isolated: window.crossOriginIsolated,
       now: performance.now(),
     }));
     data.events = events;
+    if (opts.events) await writeFile(resolve(opts.events), JSON.stringify({truth: data.truth, events}));
     const snapshot = {...snapshotAtEnd, ...startup};
     // Cold start from navigation (performance.now() origin), comparable
     // across engines that start their clocks at different points
@@ -235,9 +237,10 @@ async function run(opts) {
         beats: alignedGrid(peaks, opts.bpm, 0, data.now)};
     }
     const clock = query.get('clock') || 'raw';
+    const blink = {1: 'ear', ear: 'ear', shape: 'shape'}[query.get('blink')] || false;
     const assertions = tier2 || camera
       ? assessTier2({variant: camera ? 'strong' : opts.fixture, truth: data.truth, events: data.events, windowS: WINDOW_S,
-        snapshot, budgets, clock, tEnd: data.now})
+        snapshot, budgets, clock, blink, tEnd: data.now})
       : [];
     const growth = (a, b) => a === null || b === null ? null : (b - a) / opts.seconds * 600;
     const heapResult = {before: heapBefore, after: heapAfter,
@@ -264,7 +267,7 @@ async function run(opts) {
       browser: opts.browser, version: browser.version(), userAgent: data.userAgent, crossOriginIsolated: data.isolated,
       commit, ref: opts.ref, fixture: opts.fixture, flags: opts.flags, seconds: opts.seconds, warmup: opts.warmup,
       date: new Date().toISOString(), snapshot, fromLoad, heap: heapResult, cpu, assertions,
-      counts: Object.fromEntries(['bpm', 'beat', 'face', 'tick'].map(t => [t, data.events.filter(e => e.type === t).length])),
+      counts: Object.fromEntries(['bpm', 'beat', 'face', 'tick', 'eyes', 'blink'].map(t => [t, data.events.filter(e => e.type === t).length])),
       errors,
     };
   } finally {

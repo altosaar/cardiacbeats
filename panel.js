@@ -1,6 +1,6 @@
-// Metrics panel: waveform, spectrum, latency strip and beat clock
-// (panel-clock.js), then video with overlay, big numbers, metrics table
-// and event log. Plain DOM plus canvases, all drawn in one
+// Metrics panel: waveform, spectrum, latency strip, beat clock
+// (panel-clock.js) and, with blinks on, the eyes; then video with overlay,
+// big numbers, metrics table and event log. Plain DOM plus canvases, all drawn in one
 // requestAnimationFrame loop.
 //
 // Works with any engine that dispatches `bpm`, `beat` and `face` events,
@@ -17,6 +17,9 @@ const SPECTRUM_BPM = [42, 240];
 const STRIP_METRICS = [['frame_task_ms', 'p95', 'FRAME'], ['capture_to_bpm_ms', 'p95', 'BPM'], ['beat_latency_ms', 'p95', 'BEAT']];
 const DASHES = [[], [4, 3], [1, 2]];
 const SNR_RELIABLE_DB = 3;
+const EYES_S = 6;
+const EYES_MAX = 1.3;
+const CLOSE_LEVEL = 0.8;
 
 function el(tag, attrs = {}, ...children) {
   const e = document.createElement(tag);
@@ -143,16 +146,23 @@ export class Panel {
     this.spectrum = el('canvas', {class: 'plot spectrum box'});
     this.stripCanvas = el('canvas', {class: 'plot strip box'});
     this.logEl = el('pre', {class: 'log box'});
+    // 10. Eyes (A16): each eye's openness over its baseline, and the blinks
+    this.eyes = [];
+    this.blinks = [];
+    this.eyesCanvas = engine.flags?.blink ? el('canvas', {class: 'plot eyes box'}) : null;
     // 9. Beat clock, after the latency strip; the plots come before the video
     this.clockZone = engine.clock && new ClockZone(engine, {fit, truth, log: line => this.log(line),
       onFlags: () => this.showFlags(engine.flags)});
     container.classList.add('panel');
     container.append(head, this.wave, this.spectrum, this.stripCanvas,
-      ...(this.clockZone ? [this.clockZone.box] : []), videoBox, numbers, table, this.logEl);
+      ...(this.clockZone ? [this.clockZone.box] : []), ...(this.eyesCanvas ? [this.eyesCanvas] : []),
+      videoBox, numbers, table, this.logEl);
 
     engine.addEventListener('bpm', e => { this.lastBpm = e.detail; this.dirty = true; });
     engine.addEventListener('beat', e => this.onBeat(e.detail));
     engine.addEventListener('face', e => this.onFace(e.detail));
+    engine.addEventListener('eyes', e => this.onEyes(e.detail));
+    engine.addEventListener('blink', e => this.onBlink(e.detail));
     this.textTimer = setInterval(() => this.updateText(), TEXT_MS);
     this.minuteTimer = setInterval(() => { this.log(`${this.beatCount} beats in the last minute`); this.beatCount = 0; }, 60000);
     const frame = () => {
@@ -221,6 +231,18 @@ export class Panel {
     this.dirty = true;
   }
 
+  onEyes(d) {
+    const s = d.state;
+    this.eyes.push(d.found ? [d.tCapture, s.left.n, s.right.n] : [d.tCapture, null, null]);
+    this.eyesDirty = true;
+  }
+
+  onBlink(d) {
+    this.blinks.push(d);
+    if (d.type === 'close') this.log(`${d.eyes === 'both' ? 'blink' : `wink ${d.eyes}`} ${Math.round(d.tEmit - d.t)} ms after capture`);
+    this.eyesDirty = true;
+  }
+
   updateText() {
     const t = performance.now();
     const snap = this.engine.metrics();
@@ -272,6 +294,10 @@ export class Panel {
   // text timer costs about 1 ms more in Chrome (measured on the strip)
   draw() {
     this.clockZone?.draw(this.fg);
+    if (this.eyesDirty && this.eyesCanvas) {
+      this.eyesDirty = false;
+      this.drawEyes();
+    }
     if (this.stripDirty) {
       this.stripDirty = false;
       this.drawStrip(performance.now());
@@ -349,6 +375,44 @@ export class Panel {
     });
     ctx.stroke();
     if (s.peakBpm) ctx.fillRect(Math.round(xOf(s.peakBpm)) - dpr, 0, 2 * dpr, plotH);
+  }
+
+  // The last 6 s: left eye solid, right dashed, 0 to 1.3 baselines with a
+  // rule at the close level; a full-height bar at each close, a short one
+  // at each open
+  drawEyes() {
+    const ctx = fit(this.eyesCanvas);
+    const w = this.eyesCanvas.width, h = this.eyesCanvas.height, dpr = devicePixelRatio;
+    const labelW = 48 * dpr;
+    const now = performance.now(), t0 = now - EYES_S * 1000;
+    while (this.eyes.length && this.eyes[0][0] < t0) this.eyes.shift();
+    while (this.blinks.length && this.blinks[0].t < t0) this.blinks.shift();
+    const xOf = t => (t - t0) / (EYES_S * 1000) * (w - labelW);
+    const yOf = n => h - 2 * dpr - Math.min(n, EYES_MAX) / EYES_MAX * (h - 4 * dpr);
+    ctx.fillStyle = ctx.strokeStyle = this.fg;
+    ctx.font = `${12 * dpr}px ui-monospace, Menlo, Consolas, monospace`;
+    ctx.fillRect(0, Math.round(yOf(CLOSE_LEVEL)), w - labelW, dpr);
+    [1, 2].forEach((j, i) => {
+      ctx.setLineDash(DASHES[i].map(d => d * dpr));
+      ctx.lineWidth = dpr;
+      ctx.beginPath();
+      let pen = false;
+      for (const p of this.eyes) {
+        if (p[j] === null) { pen = false; continue; }
+        pen ? ctx.lineTo(xOf(p[0]), yOf(p[j])) : ctx.moveTo(xOf(p[0]), yOf(p[j]));
+        pen = true;
+      }
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const last = this.eyes.at(-1);
+      if (last?.[j] != null) ctx.fillText(j === 1 ? 'LEFT' : 'RIGHT', w - labelW + 4 * dpr, yOf(last[j]) + 4 * dpr);
+    });
+    for (const b of this.blinks) {
+      const x = Math.round(xOf(b.t));
+      if (b.type === 'close') ctx.fillRect(x, 0, 2 * dpr, h);
+      else ctx.fillRect(x, h - 12 * dpr, 2 * dpr, 12 * dpr);
+      if (b.type === 'close' && b.eyes !== 'both') ctx.fillText(b.eyes === 'left' ? 'L' : 'R', x + 4 * dpr, 12 * dpr);
+    }
   }
 
   // Log-scale ms axis, 0.1 to 1000 ms, with a rule at each budget

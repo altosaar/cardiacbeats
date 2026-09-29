@@ -33,5 +33,10 @@
     "source": "https://registry.npmjs.org/tone/-/tone-15.1.22.tgz (package/build/Tone.js.LICENSE.txt)",
     "license": "MIT",
     "integrity": "sha384-XVtnLCYD7RgYZf5WFfFAR3TUt7peBFY87I1EGT6sQ6QFht7zcTkYwg3VVW5yvixa"
+  },
+  "face_landmarker@1/face_landmarker.task": {
+    "source": "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+    "license": "Apache-2.0",
+    "integrity": "sha384-tYQh+yJE8llY+zO4RviZmWaSKs5W9tsB0ix5rjQVpF5/CLTqmwtP7bYtkUi2w65P"
   }
 }

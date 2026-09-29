@@ -3,12 +3,14 @@
 //
 // run = {
 //   variant, truth: {bpm, skinPolygon, motionPx, t0, appearsAt (null if unknown), beats: [ms]},
-//   events: [{type: 'bpm'|'beat'|'face'|'tick', detail}], windowS, snapshot, budgets,
-//   clock: the clock flag, tEnd: when the run ended (ms)
+//   events: [{type: 'bpm'|'beat'|'face'|'tick'|'eyes'|'blink', detail}], windowS, snapshot, budgets,
+//   clock: the clock flag, blink: the blink flag, tEnd: when the run ended (ms)
 // }
+// truth.blinks: [{eyes, t0, tOpen}] painted blinks (the blink variant)
 
 import {checkBudgets} from '../metrics.js';
 import {reliableSpans, scoreClock, checkClock} from './clock-checks.js';
+import {scoreBlinks, checkBlinks} from './blink-checks.js';
 
 const TICK_RATE_TOL = 0.02;
 
@@ -76,7 +78,7 @@ export function alignedGrid(detected, bpm, from, to) {
 export function assessTier2(run) {
   const {variant, truth, events, windowS, snapshot, budgets} = run;
   const results = [];
-  const check = (name, pass, value) => results.push({name, pass, value});
+  const check = (name, pass, value, known) => results.push({name, pass, value, ...(known && !pass ? {known} : {})});
   const faces = events.filter(e => e.type === 'face' && e.detail.found);
   const bpms = events.filter(e => e.type === 'bpm');
   // Beats the engine flags unreliable (no spectral rate yet, or low SNR)
@@ -138,6 +140,27 @@ export function assessTier2(run) {
           `${hz.toFixed(2)} ticks/min over the last 60 s vs ${truth.bpm}`);
       }
     }
+  }
+  // Blinks (A16): from 1 s after the landmarker first sees the face (its
+  // baseline settles) to 1 s before the end, as seen: the frame each close
+  // was detected in, within three frames of the last open frame (the
+  // landmarker does not see the first third of a painted lid), four for a
+  // wink (a painted wink reads as 60 % closed, and a frame later), plus
+  // 25 ms for capture times that trail the draw (Firefox). A painted wink
+  // falls about as far as the threshold, so a missed one is reported, not
+  // failed. Every variant counts false closes; only `blink` paints blinks.
+  // The eyeBlink scores reach 0.5 at most on painted lids, so `shape` is
+  // reported only.
+  const eyes = events.filter(e => e.type === 'eyes' && e.detail.found);
+  if (run.blink && eyes.length) {
+    const tEnd = run.tEnd ?? eyes.at(-1).detail.tCapture;
+    const from = eyes[0].detail.tCapture + 1000, to = tEnd - 1000;
+    const truthBlinks = (truth.blinks || []).filter(b => b.t0 >= from && b.t0 <= to);
+    const score = scoreBlinks(events.filter(e => e.type === 'blink').map(e => e.detail), truthBlinks, 30,
+      {at: 't', frames: 3, holdFrames: 1, slackMs: 25, from, to});
+    checkBlinks(`blinks (${run.blink})`, score, check, {minutes: (to - from) / 60000,
+      known: (c, s) => run.blink === 'shape' && truthBlinks.length ? 'painted lids score eyeBlink 0.5 at most; decided on tier 3'
+        : c === 'found' && s.missed === s.missedWinks ? `${s.missedWinks} painted winks missed: they fall about as far as the threshold` : undefined});
   }
   const drops = snapshot.frame_drops?.value ?? 0;
   check('frame drops 0', drops === 0, `${drops.toFixed(1)} /min`);

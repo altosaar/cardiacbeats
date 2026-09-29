@@ -39,6 +39,7 @@ td.bar > div { height: 8px; background: currentColor; }
 .plot.wave { height: 96px; }
 .plot.spectrum { height: 96px; }
 .plot.strip { height: 128px; }
+.plot.eyes { height: 96px; }
 .clock .tabs { display: flex; align-items: stretch; border-bottom: var(--b) solid var(--fg); }
 .clock .tabs .name { flex: 1; padding: 4px 8px; }
 .clock .about, .clock .status { padding: 2px 8px; }

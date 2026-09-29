@@ -1,11 +1,13 @@
 // cardiacbeats engine: webcam video in, `bpm`, `beat`, `face` and `tick`
-// events out.
+// events out, and `blink` with ?blink (A16).
 //
 // Per camera frame (requestVideoFrameCallback) the main thread reads the
 // forehead ROI and pushes one sample; face detection runs in a worker at
 // about 6 Hz; the DSP estimates on every frame, and the beat clock turns
 // beats and rates into a `tick` stream that keeps going through dropouts.
-// Zero dependencies; the panel and Tone.js adapter are separate modules.
+// With blinks on, the face landmarker runs in a second worker on every
+// frame it is free for. Zero dependencies; the panel and Tone.js adapter
+// are separate modules.
 //
 //   const hr = new HeartRateEngine({video});
 //   hr.addEventListener('bpm', e => ...);
@@ -17,6 +19,7 @@ import {estimate, latestPulse} from './dsp.js';
 import {BeatDetector} from './beats.js';
 import {createBeatClock} from './beatclock.js';
 import {TickStats} from './tickstats.js';
+import {BlinkDetector} from './blinks.js';
 import {detectScaled, warmUp} from './detectors/scale.js';
 
 const DETECT_INTERVAL_MS = 150;
@@ -31,7 +34,7 @@ const AUDIO_CLOCK_MS = 1000;
 const UNRELIABLE_BEAT_SD_MS = 80;
 
 export const DEFAULT_FLAGS = {detector: 'auto', worker: true, method: 'green', compat: false,
-  clock: 'raw', trackDelayMs: 0, unreliable: true};
+  clock: 'raw', trackDelayMs: 0, unreliable: true, blink: false};
 
 // Face detector in a module worker, or on the main thread (worker: false).
 // detect(bitmap, captureTime) resolves to {face, captureTime, scale,
@@ -130,7 +133,9 @@ export class HeartRateEngine extends EventTarget {
   // ('auto' | 'blaze' | 'haar'), worker, method ('green' | 'pos' | 'chrom'),
   // compat (v0.1.0-equivalent estimator), clock ('raw' | 'hold' | 'ema' |
   // 'kalman'), trackDelayMs (added to every tick's tPlay), unreliable (the
-  // clock also fuses unreliable beats, at 80 ms sd). panel: true (after the
+  // clock also fuses unreliable beats, at 80 ms sd), blink (false | 'ear' |
+  // 'shape': blinks from the eye aspect ratio or the landmarker's eyeBlink
+  // scores; the landmarker always runs in a worker). panel: true (after the
   // video) or an element to show the metrics panel in; loaded only when
   // asked for.
   // keepAll: whole-run percentiles.
@@ -147,11 +152,13 @@ export class HeartRateEngine extends EventTarget {
       unreliableSdMs: this.flags.unreliable ? UNRELIABLE_BEAT_SD_MS : 0});
     this.tickStats = new TickStats(this.perf);
     this.clockMs = 0;
+    this.blinks = new BlinkDetector();
     this.running = false;
     this.clear();
     // Load the detector now so the face is found soon after the camera starts
     this.detectorReady = startAnyDetector(this.flags.detector, this.flags.worker, m => this.log(m));
     this.detectorReady.catch(e => this.log(String(e.message)));
+    if (this.flags.blink) this.startLandmarker();
     if (panel) this.showPanel(panel === true ? null : panel);
   }
 
@@ -197,6 +204,7 @@ export class HeartRateEngine extends EventTarget {
     this.startTime = performance.now();
     this.nativeLongTasks ??= observeLongTasks(this.perf);
     this.perf.count('frame_drops', 0);
+    if (this.flags.blink) this.perf.count('blinks_per_min', 0);
     v.muted = true;
     v.playsInline = true;
     v.srcObject = stream;
@@ -220,6 +228,7 @@ export class HeartRateEngine extends EventTarget {
     this.video.srcObject = null;
     this.clear();
     this.clock.reset();
+    this.blinks.reset();
   }
 
   // Hot-swap stages; the signal buffer is kept
@@ -231,6 +240,11 @@ export class HeartRateEngine extends EventTarget {
     if (this.flags.clock !== old.clock) this.clock.setMode(this.flags.clock);
     if (this.flags.trackDelayMs !== old.trackDelayMs) this.clock.setTrackDelay(this.flags.trackDelayMs);
     this.clock.options.unreliableSdMs = this.flags.unreliable ? UNRELIABLE_BEAT_SD_MS : 0;
+    if (this.flags.blink !== old.blink) {
+      this.blinks.reset();
+      if (!this.flags.blink) this.stopLandmarker();
+      else if (!old.blink) this.startLandmarker();
+    }
     if (this.flags.detector !== old.detector || this.flags.worker !== old.worker) {
       const next = startAnyDetector(this.flags.detector, this.flags.worker, m => this.log(m));
       const previous = this.detector;
@@ -299,10 +313,26 @@ export class HeartRateEngine extends EventTarget {
     return this.audioClock.contextTime + (t - this.audioClock.performanceTime) / 1000;
   }
 
-  // stop() and release the detector
+  // stop() and release the detectors
   close() {
     this.stop();
     this.detector?.close();
+    this.stopLandmarker();
+  }
+
+  // The face landmarker for blinks (A16), in its own worker
+  startLandmarker() {
+    const ready = this.landmarkerReady = startDetector('landmarker', true);
+    ready.then(l => {
+      if (this.landmarkerReady === ready) this.landmarker = l;
+      else l.close();
+    }, e => this.log(`blinks off: ${e.message}`));
+  }
+
+  stopLandmarker() {
+    this.landmarkerReady = null;
+    this.landmarker?.close();
+    this.landmarker = null;
   }
 
   onFrame(frame) {
@@ -315,6 +345,7 @@ export class HeartRateEngine extends EventTarget {
     m.once('t_first_frame_s', (this.firstFrameTime - this.startTime) / 1000);
 
     this.maybeDetect(frame);
+    this.maybeLandmark(frame);
     if (this.rois && performance.now() - this.faceCaptureTime > FACE_TIMEOUT_MS) {
       this.clear();
       this.dispatchEvent(new CustomEvent('face', {detail: {found: false, tCapture: frame.captureTime}}));
@@ -379,6 +410,40 @@ export class HeartRateEngine extends EventTarget {
       .then(result => this.onDetection(result))
       .catch(e => this.log(`detect: ${e.message}`))
       .finally(() => { this.detecting = false; });
+  }
+
+  // Send this frame to the landmarker if it is free: at camera rate if it
+  // keeps up, since a blink closes in 80 to 100 ms
+  maybeLandmark(frame) {
+    if (this.landmarking || !this.landmarker) return;
+    this.landmarking = true;
+    const landmarker = this.landmarker;
+    createImageBitmap(this.video)
+      .then(bitmap => landmarker.detect(bitmap, frame.captureTime))
+      .then(result => this.onLandmarks(result))
+      .catch(e => this.log(`landmarks: ${e.message}`))
+      .finally(() => { this.landmarking = false; });
+  }
+
+  // Each eye's openness into the blink detector; `eyes` every frame,
+  // `blink` on each close and open
+  onLandmarks({face, captureTime, detectMs}) {
+    const m = this.perf;
+    m.add('landmark_ms', detectMs);
+    m.tick('landmark_hz');
+    if (!this.running || !this.flags.blink) return;
+    const sample = face && (this.flags.blink === 'shape' ? {left: 1 - face.blink.left, right: 1 - face.blink.right} : face.ear);
+    const events = this.blinks.push(captureTime, sample);
+    const now = performance.now();
+    this.dispatchEvent(new CustomEvent('eyes', {detail: {found: !!face, tCapture: captureTime, ear: face?.ear, score: face?.blink,
+      box: face?.box, state: this.blinks.state()}}));
+    for (const e of events) {
+      if (e.type === 'close') {
+        m.add('blink_latency_ms', now - e.t);
+        m.count('blinks_per_min');
+      }
+      this.dispatchEvent(new CustomEvent('blink', {detail: {...e, tEmit: now}}));
+    }
   }
 
   onDetection({face, captureTime, detectMs, prepMs, scale}) {

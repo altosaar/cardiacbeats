@@ -25,5 +25,8 @@
   "tick_pred_ms": {"p50": [">=", 200]},
   "relock_beats": {"value": ["<=", 2]},
   "tick_late_count": {"value": ["<=", 0]},
-  "clock_ms": {"p95": ["<=", 0.05]}
+  "clock_ms": {"p95": ["<=", 0.05]},
+  "landmark_ms": {"p95": ["<=", 30]},
+  "landmark_hz": {"value": [">=", 29]},
+  "blink_latency_ms": {"p95": ["<=", 70]}
 }
