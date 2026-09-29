@@ -86,8 +86,12 @@ export class ClockZone {
     this.box = el('section', {class: 'clock box'},
       el('div', {class: 'tabs'}, el('span', {class: 'name'}, 'BEAT CLOCK'), ...this.tabs),
       this.about, this.status, this.belief, this.tracking, this.phase,
-      el('div', {class: 'controls'}, el('span', {}, 'TRACK DELAY'), this.slider,
+      el('div', {class: 'controls'}, el('span', {class: 'grow'}, 'TRACK DELAY'),
         step('−1', v => v - 1), step('0', () => 0), step('+1', v => v + 1), this.delayText),
+      el('div', {class: 'slider'}, this.slider,
+        el('div', {class: 'ends'},
+          el('span', {}, '← MOVE BEAT FORWARD', el('br'), '(HEART BEATS BEFORE SOUND)'),
+          el('span', {}, 'MOVE BEAT BACKWARD →', el('br'), '(HEART BEATS AFTER SOUND)'))),
       el('label', {class: 'controls'}, this.unreliable, 'ALSO USE UNRELIABLE BEATS (σ 80 MS)'));
 
     engine.addEventListener('tick', e => this.ticks.push(e.detail));

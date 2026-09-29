@@ -1,5 +1,5 @@
-// Metrics panel: video with overlay, big numbers, metrics table, waveform,
-// spectrum, latency strip, beat clock (panel-clock.js) and event log. Plain
+// Metrics panel: waveform, spectrum, latency strip, beat clock
+// (panel-clock.js), then video with overlay, big numbers, metrics table and event log. Plain
 // DOM plus canvases, all drawn in one requestAnimationFrame loop.
 //
 // Works with any engine that dispatches `bpm`, `beat` and `face` events,
@@ -142,12 +142,12 @@ export class Panel {
     this.spectrum = el('canvas', {class: 'plot spectrum box'});
     this.stripCanvas = el('canvas', {class: 'plot strip box'});
     this.logEl = el('pre', {class: 'log box'});
-    // 9. Beat clock, between the latency strip and the log
+    // 9. Beat clock, after the latency strip; the plots come before the video
     this.clockZone = engine.clock && new ClockZone(engine, {fit, truth, log: line => this.log(line),
       onFlags: () => this.showFlags(engine.flags)});
     container.classList.add('panel');
-    container.append(head, videoBox, numbers, table, this.wave, this.spectrum, this.stripCanvas,
-      ...(this.clockZone ? [this.clockZone.box] : []), this.logEl);
+    container.append(head, this.wave, this.spectrum, this.stripCanvas,
+      ...(this.clockZone ? [this.clockZone.box] : []), videoBox, numbers, table, this.logEl);
 
     engine.addEventListener('bpm', e => { this.lastBpm = e.detail; this.dirty = true; });
     engine.addEventListener('beat', e => this.onBeat(e.detail));
