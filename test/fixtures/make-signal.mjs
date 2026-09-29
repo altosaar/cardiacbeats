@@ -1,10 +1,14 @@
 // Generate the tier-1 signal fixtures: 30 fps RGB means of a forehead ROI with
 // a known pulse. Deterministic (seeded PRNG); re-running rewrites the same
-// files byte for byte, except that it drops `expected` (see make-golden.mjs).
+// files byte for byte, keeping any `expected` goldens (see make-golden.mjs).
+//
+// truth.reliable lists the [start, end] ms spans where the pulse is present.
+// The dropout traces switch the pulse off in between, so the estimator and
+// the beat detector lose it the way they would on a face.
 //
 // Usage: node test/fixtures/make-signal.mjs
 
-import {writeFile, mkdir} from 'node:fs/promises';
+import {readFile, writeFile, mkdir} from 'node:fs/promises';
 import {join, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -33,10 +37,10 @@ function gaussian(rand) {
 }
 
 // Beat times (ms) from a rate function bpm(tSeconds), starting at phase offset
-function beatsFromRate(bpm, offset) {
+function beatsFromRate(bpm, offset, seconds = SECONDS) {
   const beats = [];
   let phase = offset, dt = 0.001;
-  for (let t = 0; t < SECONDS + 2; t += dt) {
+  for (let t = 0; t < seconds + 2; t += dt) {
     const next = phase + bpm(t) / 60 * dt;
     if (Math.floor(next) > Math.floor(phase)) beats.push(Math.round((t + dt) * 1e6) / 1e3);
     phase = next;
@@ -56,15 +60,16 @@ function pulseAt(tMs, beats) {
   return Math.cos(2 * Math.PI * (tMs - beats[k - 1]) / (beats[k] - beats[k - 1]));
 }
 
-function make(name, seed, beatsFn) {
+function make(name, seed, beatsFn, {seconds = SECONDS, reliable = beatsFn ? [[0, seconds * 1000]] : [], description} = {}) {
   const rand = mulberry32(seed);
   const beats = beatsFn ? beatsFn(rand) : [];
-  const n = FPS * SECONDS;
+  const on = tMs => reliable.some(([a, b]) => tMs >= a && tMs < b);
+  const n = FPS * seconds;
   const t = [], rgb = [];
   for (let i = 0; i < n; i++) {
     const tMs = i * 1000 / FPS;
     const light = (1 + DRIFT * i / (n - 1)) * (i >= RESCAN_AT ? 1 + STEP : 1);
-    const p = beats.length ? pulseAt(tMs, beats) : 0;
+    const p = beats.length && on(tMs) ? pulseAt(tMs, beats) : 0;
     t.push(Math.round(tMs * 1000) / 1000);
     rgb.push(DC.map((dc, c) => {
       const v = dc * light * (1 + PULSE * SIGNATURE[c] / SIGNATURE[1] * p + NOISE * gaussian(rand));
@@ -73,13 +78,14 @@ function make(name, seed, beatsFn) {
   }
   return {
     name, fps: FPS, seed,
-    description: 'Forehead ROI RGB means; pulse 0.5 % of DC in G, noise 0.2 %, 3 % drift, rescan step at sample 90',
+    description: 'Forehead ROI RGB means; pulse 0.5 % of DC in G, noise 0.2 %, 3 % drift, rescan step at sample 90' +
+      (description ? `; ${description}` : ''),
     t, rgb, rescan: [RESCAN_AT],
-    truth: {beats: beats.filter(b => b <= SECONDS * 1000)},
+    truth: {beats: beats.filter(b => b <= seconds * 1000), reliable},
   };
 }
 
-const constant = bpm => rand => beatsFromRate(() => bpm, rand());
+const constant = (bpm, seconds) => rand => beatsFromRate(() => bpm, rand(), seconds);
 const fixtures = [
   make('sine_055', 55, constant(55)),
   make('sine_072', 72, constant(72)),
@@ -94,8 +100,35 @@ const fixtures = [
   }),
 ];
 
+// Pulse on for spans of mean 8 s, off for spans of mean 5 s (exponential);
+// the first span lasts at least `firstMs`, so the window fills
+function alternating(rand, seconds, firstMs) {
+  const spans = [];
+  let t = 0;
+  while (t < seconds * 1000) {
+    const on = Math.max(Math.round(-Math.log(1 - rand()) * 8000), t ? 0 : firstMs);
+    const off = Math.round(-Math.log(1 - rand()) * 5000);
+    spans.push([t, Math.min(t + on, seconds * 1000)]);
+    t += on + off;
+  }
+  return spans;
+}
+const dropoutRand = mulberry32(50);
+fixtures.push(
+  make('dropout_50', 50, rand => beatsFromRate(t => 72 + 4 * Math.sin(2 * Math.PI * t / 40), rand(), 120),
+    {seconds: 120, reliable: alternating(dropoutRand, 120, 12000),
+      description: 'pulse off for spans of mean 5 s between spans of mean 8 s, rate 72 ± 4 over 40 s'}),
+  make('dropout_burst', 51, constant(72, 96),
+    {seconds: 96, reliable: [[0, 15000], [27000, 42000], [54000, 69000], [81000, 96000]],
+      description: 'pulse off for 12 s three times'}),
+  make('step_72_96_dropout', 52, rand => beatsFromRate(t => t < 35 ? 72 : 96, rand(), 70),
+    {seconds: 70, reliable: [[0, 30000], [40000, 70000]], description: 'rate steps 72 to 96 at 35 s, pulse off 30-40 s'}),
+);
+
 await mkdir(OUT, {recursive: true});
 for (const f of fixtures) {
+  const old = await readFile(join(OUT, `${f.name}.json`), 'utf8').then(JSON.parse, () => null);
+  if (old?.expected) f.expected = old.expected;
   await writeFile(join(OUT, `${f.name}.json`), JSON.stringify(f) + '\n');
   console.log(`${f.name}: ${f.t.length} samples, ${f.truth.beats.length} beats`);
 }

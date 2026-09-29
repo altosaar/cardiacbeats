@@ -71,6 +71,8 @@ export function createBeatClock(options = {}) {
   let tState = null;             // ms; the time the state refers to
   let tLastMeas = -Infinity;     // ms; last accepted measurement (any kind)
   let tLastBeat = -Infinity;     // ms; last accepted beat
+  let lastPeak = null;           // ms; tPeak of the last accepted beat …
+  let lastPeakSd = null;         // … and its timing sd
   let tLastRate = -Infinity;     // ms; last fused spectral rate
   let rejBeat = 0, rejRate = 0;  // consecutive gated-out measurements, per kind
   let lastN = -Infinity;         // beat index of the last committed tick
@@ -92,6 +94,8 @@ export function createBeatClock(options = {}) {
     return Math.max(opt.rateSdBpmFloor, 3 * 10 ** (-(s - 3) / 20));
   };
   const push8 = (arr, v) => { arr.push(v); if (arr.length > 8) arr.shift(); };
+  // The rate belief before and after a measurement, for drawing (null: none yet)
+  const belief0 = () => (haveRate ? { bpm: 60 * f, sigmaBpm: sigmaBpm() } : null);
 
   function init(fHz, fSdHz) {
     f = clamp(fHz, opt.bpmMin / 60, opt.bpmMax / 60);
@@ -162,6 +166,7 @@ export function createBeatClock(options = {}) {
       }
       return;
     }
+    const prior = belief0();
     let sdMs;
     if (b.reliable) sdMs = beatSd(b.confidence);
     else if (opt.unreliableSdMs > 0) sdMs = opt.unreliableSdMs;
@@ -176,21 +181,24 @@ export function createBeatClock(options = {}) {
     const y = Math.round(phiAt) - phiAt;         // innovation in beats, [−0.5, 0.5]
     let ok;
     if (mode === 'kalman') {
-      // The IBI measures the rate directly (sd √2·σt/IBI²); without it a
+      // The IBI measures the rate directly (sd of its two ends / IBI²); without it a
       // rate step aliases the phase innovation and the rate walks off. Rate
-      // first, so the phase innovation is taken at the corrected rate.
+      // first, so the phase innovation is taken at the corrected rate. Only
+      // an IBI from the last accepted beat counts: one that spans a false
+      // or missed peak says nothing about the rate.
       const fm = 1000 / b.ibiMs;
-      const Rf = (fm * fm * Math.SQRT2 * sdMs / 1000) ** 2;
+      const Rf = fm ** 4 * (sdMs ** 2 + (lastPeakSd ?? sdMs) ** 2) / 1e6;
       const Sf = P[3] + Rf;
-      const rateOut = ibiOk && (fm - f) ** 2 / Sf > opt.gateSigma ** 2;
+      const paired = ibiOk && lastPeak !== null && Math.abs(b.tPeak - b.ibiMs - lastPeak) < 1;
+      const rateOut = ibiOk && (Math.abs(fm - f) > opt.gateRatio * f || (paired && (fm - f) ** 2 / Sf > opt.gateSigma ** 2));
       const phaseOut = y * y / (P[0] + ((sdMs / 1000) * f) ** 2) > opt.gateSigma ** 2;
       if ((rateOut || phaseOut) && ++rejBeat <= opt.maxRejects) ok = false;
       else {
         // Three rejections in a row: the model is wrong, so restart it
         // from this beat rather than fold in an aliased innovation
         if (rejBeat > opt.maxRejects) init(ibiOk ? fm : f, ibiOk ? Math.sqrt(Rf) : opt.initBpmSd / 60);
+        else if (paired) kalmanUpdate(0, 1, fm - f, Rf, 'force');
         rejBeat = 0;
-        if (ibiOk) kalmanUpdate(0, 1, fm - f, Rf, 'force');
         const phiAt2 = phi - f * dt;
         ok = kalmanUpdate(1, -dt, Math.round(phiAt2) - phiAt2, ((sdMs / 1000) * f) ** 2, 'force');
       }
@@ -213,10 +221,12 @@ export function createBeatClock(options = {}) {
     if (ok) {
       f = clamp(f, opt.bpmMin / 60, opt.bpmMax / 60);
       tLastMeas = tLastBeat = tState;
+      lastPeak = b.tPeak;
+      lastPeakSd = sdMs;
       const errMs = (-y / f) * 1000;             // where the peak fell relative to the clock
       push8(recentPhaseErr, errMs);
       if (ibiOk) push8(recentRates, 1000 / b.ibiMs);
-      updates.push({ kind: 'beat', t: b.tPeak, errMs, sdMs, bpm: ibiOk ? 60000 / b.ibiMs : NaN });
+      updates.push({ kind: 'beat', t: b.tPeak, errMs, sdMs, bpm: ibiOk ? 60000 / b.ibiMs : NaN, prior, post: belief0() });
     }
   }
 
@@ -229,10 +239,11 @@ export function createBeatClock(options = {}) {
     // raw: nothing is filtered; remember the engine's own rate for display.
     rawRate = { bpm: r.bpm, sdBpm, t: tState };
     if (mode === 'raw') { tLastMeas = tState; return; }
+    const prior = belief0();
     if (!haveRate) {
       init(z, sdBpm / 60);
       tLastMeas = tLastRate = tState;
-      updates.push({ kind: 'rate', t: tState, bpm: r.bpm, sdBpm });
+      updates.push({ kind: 'rate', t: tState, bpm: r.bpm, sdBpm, prior, post: belief0() });
       return;
     }
     if (tState - tLastRate < opt.rateEveryMs) return;
@@ -256,7 +267,7 @@ export function createBeatClock(options = {}) {
       f = clamp(f, opt.bpmMin / 60, opt.bpmMax / 60);
       tLastMeas = tState;
       push8(recentRates, z);
-      updates.push({ kind: 'rate', t: tState, bpm: r.bpm, sdBpm });
+      updates.push({ kind: 'rate', t: tState, bpm: r.bpm, sdBpm, prior, post: belief0() });
     }
   }
 
@@ -285,7 +296,8 @@ export function createBeatClock(options = {}) {
   }
 
   // Call once per frame after feeding that frame's events. Returns the ticks
-  // to schedule (each at most lookaheadMs ahead) and the accepted measurements.
+  // to schedule (each at most lookaheadMs ahead) and the accepted measurements
+  // ({kind: 'beat' | 'rate', t, bpm, …, prior, post}: the belief around each).
   function advance(tNow) {
     if (tState === null) tState = tNow;
     const dt = (tNow - tState) / 1000;
@@ -350,7 +362,7 @@ export function createBeatClock(options = {}) {
   function setTrackDelay(ms) { opt.trackDelayMs = clamp(ms, -opt.lookaheadMs + 50, 2000); }
   function reset() {
     phi = 0; f = 0; P = [1, 0, 0, 1]; haveRate = false; tState = null;
-    tLastMeas = tLastBeat = tLastRate = -Infinity; rejBeat = rejRate = 0;
+    tLastMeas = tLastBeat = tLastRate = -Infinity; lastPeak = lastPeakSd = null; rejBeat = rejRate = 0;
     lastN = -Infinity; tLastTick = -Infinity; rawN = 0; rawRate = null;
     pending.length = 0; updates.length = 0; recentRates.length = 0; recentPhaseErr.length = 0;
   }

@@ -3,8 +3,14 @@
 
 import {estimate, latestPulse} from '../dsp.js';
 import {BeatDetector} from '../beats.js';
+import {CLOCKS, replayClock, reliableSpans, scoreClock, checkClock} from './clock-checks.js';
 
-export const SIGNAL_FIXTURES = ['changing_rate', 'irregular_ibi', 'noise_only', 'sine_055', 'sine_072', 'sine_100', 'sine_150'];
+export const SIGNAL_FIXTURES = ['changing_rate', 'irregular_ibi', 'noise_only', 'sine_055', 'sine_072', 'sine_100', 'sine_150',
+  'dropout_50', 'dropout_burst', 'step_72_96_dropout'];
+// Traces the beat clocks are asserted on (A13)
+const CLOCK_FIXTURES = ['irregular_ibi', 'dropout_50', 'dropout_burst', 'step_72_96_dropout'];
+// Capture to frame callback: the clock advances this long after each sample
+const FRAME_LAG_MS = 40;
 
 // Load the fixtures with fetch (page) or any (name) => fixture loader (Node)
 export function loadSignalFixtures(load = name => fetch(new URL(`fixtures/signal/${name}.json`, import.meta.url)).then(r => r.json())) {
@@ -96,14 +102,36 @@ function checkBeats(f, detected, check) {
 const meanOf = v => v.reduce((a, b) => a + b, 0) / v.length;
 const sdOf = v => Math.sqrt(v.reduce((a, b) => a + (b - meanOf(v)) ** 2, 0) / v.length);
 
-export function runTier1(fixtures, {method = 'green'} = {}) {
+// Expected clock failures, by fixture, clock and check (reported, not
+// counted). The fixed-gain clocks are there to compare against.
+const CLOCK_KNOWN = {
+  'irregular_ibi kalman sd': '±10 % random intervals cannot be predicted: 48 ms sd before any detector error',
+  'irregular_ibi ema sd': '±10 % random intervals cannot be predicted: 48 ms sd before any detector error',
+  'step_72_96_dropout kalman count': 'the rate stepped while nothing was measured',
+  'step_72_96_dropout ema count': 'the rate stepped while nothing was measured',
+  // Peaks the engine still flags reliable for 2-3 s after the pulse goes
+  // (the 6 s window still holds it) bend the rate the clock then coasts on
+  'dropout_50 kalman sd': 'false peaks flagged reliable at the start of a dropout (see the ledger, A13)',
+  'dropout_50 kalman relock': 'false peaks flagged reliable at the start of a dropout (see the ledger, A13)',
+  'dropout_burst kalman sd': 'false peaks flagged reliable at the start of a dropout (see the ledger, A13)',
+  'dropout_burst kalman count': 'false peaks flagged reliable at the start of a dropout (see the ledger, A13)',
+};
+function knownClockFailure(fixture, mode, check) {
+  if (mode === 'hold') return 'hold: the spec discards it; reported for comparison';
+  if (mode === 'ema' && !CLOCK_KNOWN[`${fixture} ema ${check}`]) return 'ema: fixed gains, reported for comparison';
+  return CLOCK_KNOWN[`${fixture} ${mode} ${check}`];
+}
+
+export function runTier1(fixtures, {method = 'green', clockOptions = {}} = {}) {
   const results = [];
+  const clockScores = [];
   // known: the reason a failure is expected (reported, not counted)
   const check = (name, pass, value, known) => results.push({name, pass, value, ...(known && !pass ? {known} : {})});
   const all = [];
 
   for (const f of fixtures) {
     // Reference mode: dsp=js&compat=1 against the v0.1.0 goldens
+    if (f.expected) {
     let maxDiff = 0, sameBin = true;
     for (const w of f.expected.windows) {
       const start = w.end - f.expected.window + 1;
@@ -115,25 +143,33 @@ export function runTier1(fixtures, {method = 'green'} = {}) {
     }
     check(`compat ${f.name}: detrended within 5e-4, same bin`, maxDiff <= COMPAT_TOL && sameBin,
       `max |Δ| ${maxDiff.toExponential(2)}, bins ${sameBin ? 'identical' : 'differ'}`);
+    }
 
     // New mode, as the engine runs it: every frame, estimate once the
     // window is full and feed the rate and the sample to the beat detector
-    const estimates = [], detected = [];
+    // The events a host would see are recorded per frame for the clocks.
+    const estimates = [], detected = [], frames = [];
     const detector = new BeatDetector(), rescan = new Set(f.rescan);
+    let reliable = false;
     for (let end = 0; end < f.t.length; end++) {
+      const events = [];
       if (f.t[end] - f.t[0] >= WINDOW_MS) {
         const w = window(f, end);
         const out = estimate(w.t, w.rgb, w.rescan, {method});
         estimates.push({t: f.t[end], t0: w.t[0], ...out});
         all.push(out.bpm, out.snrDb);
-        detector.setRate(out.bpm);
+        reliable = out.snrDb >= SNR_RELIABLE_DB;
+        if (reliable) detector.setRate(out.bpm);
+        events.push({type: 'bpm', detail: {bpm: out.bpm, snrDb: out.snrDb, reliable, tCapture: f.t[end]}});
       }
       const recent = f.rgb.slice(Math.max(0, end - 60), end + 1);
       const beat = detector.push(f.t[end], latestPulse(recent, f.fps, method), rescan.has(end));
       if (beat) {
-        detected.push({...beat, bpmIbi: detector.bpmIbi});
+        detected.push({...beat, bpmIbi: detector.bpmIbi, reliable});
+        events.push({type: 'beat', detail: {...beat, reliable}});
         all.push(beat.tPeak);
       }
+      frames.push({tNow: f.t[end] + FRAME_LAG_MS, events});
     }
     const beats = f.truth.beats;
     const max = values => Math.max(...values);
@@ -153,11 +189,22 @@ export function runTier1(fixtures, {method = 'green'} = {}) {
       const err = max(estimates.map(e => Math.abs(e.bpm - meanRate(beats, e.t0, e.t))));
       check(`new ${f.name}: spectral within 3 BPM of mean rate`, err <= 3, `max error ${err.toFixed(2)}`);
     }
-    if (f.name !== 'noise_only') {
+    if (CLOCK_FIXTURES.includes(f.name)) {
+      const tEnd = f.t.at(-1);
+      const spans = reliableSpans(frames.flatMap(fr => fr.events).filter(e => e.type === 'bpm').map(e => e.detail), tEnd);
+      for (const mode of CLOCKS) {
+        const ticks = replayClock(frames, mode, clockOptions);
+        for (const k of ticks) all.push(k.tTick);
+        const score = scoreClock({mode, truth: beats, spans, beats: detected, ticks, tEnd});
+        clockScores.push({fixture: f.name, ...score});
+        checkClock(`clock ${f.name}`, score, check, (m, c) => knownClockFailure(f.name, m, c));
+      }
+    }
+    if (f.name !== 'noise_only' && !f.name.includes('dropout')) {
       const unreliable = estimates.filter(e => e.snrDb < SNR_RELIABLE_DB).length;
       check(`new ${f.name}: reliable`, unreliable === 0, `${unreliable} of ${estimates.length} below ${SNR_RELIABLE_DB} dB`);
       checkBeats(f, detected, check);
     }
   }
-  return {results, digest: digest(all), values: all};
+  return {results, digest: digest(all), values: all, clockScores};
 }
