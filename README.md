@@ -2,9 +2,9 @@
 
 Video-based pulse rate monitoring (rPPG) in the browser, as timestamped
 streams for music: a `beat` event per detected pulse, a continuous `bpm`,
-a `tick` stream from a beat clock that keeps going through dropouts, and,
-with `?blink=1`, a `blink` event per blink or wink, with every stage
-measured and shown on screen.
+a `tick` stream from a beat clock that keeps going through dropouts, and a
+`blink` event per blink or wink, with every stage measured and shown on
+screen.
 
 It started as a copy of [heartbeat-js](https://github.com/prouast/heartbeat-js)
 by Philipp Rouast (tag `v0.1.0`); `spec.md` is the v2 plan and its ledger,
@@ -34,7 +34,7 @@ URL flags, for A/B comparisons while watching the latency strip:
 | `clock` | `raw` (reliable peaks as measured, v2), `hold`, `ema`, `kalman` (v2.1 beat clock) | `raw` |
 | `trackdelay` | Track Delay in ms, −300 to +300, negative is early; else the last value set on this browser | `0` |
 | `unreliable` | `0`: the clock ignores unreliable beats (by default it uses them, at 80 ms sd) | on |
-| `blink` | `1` or `ear` (eye aspect ratio), `shape` (the landmarker's eyeBlink scores): blinks play a closed hi-hat (A16, pending a real face) | off |
+| `blink` | `ear` (eye aspect ratio), `shape` (the landmarker's eyeBlink scores), `0` (off): blinks play a closed hi-hat (A16, pending a real face) | `ear` |
 | `record` | `1` keeps whole-run percentiles (the harness sets it) | off |
 
 ## Using the engine
@@ -79,7 +79,7 @@ stamped with its frame's capture time. The beat clock (`beatclock.js`)
 takes every `beat` and `bpm`, advances once per frame, face or not, and
 commits ticks ahead of time: `kalman` is a two-state filter on phase and
 rate whose uncertainty grows while it coasts; `hold` and `ema` are the same
-loop with fixed gains. With `?blink`, MediaPipe's face landmarker runs in a
+loop with fixed gains. For blinks, MediaPipe's face landmarker runs in a
 second worker on every frame (15–19 ms per frame, off the main thread),
 and `blinks.js` fires on the first frame an eye closes fast, against that
 eye's own open baseline: about 50 ms after the lid starts to move.
@@ -94,7 +94,7 @@ eye's own open baseline: about 50 ms after the lid starts to move.
 | `beatclock.js`, `tickstats.js` | Beat clock (`raw`, `hold`, `ema`, `kalman`) and its metrics |
 | `blinks.js`, `detectors/landmarker.js` | Blink and wink detector, and the face landmarker that feeds it each eye's openness |
 | `metrics.js`, `budgets/` | Metric rings, rates and budgets |
-| `panel.js`, `panel-clock.js`, `panel.css` | The metrics panel; zone 9 is the beat clock (tabs, belief, tracking, phase strip, Track Delay) |
+| `panel.js`, `panel-clock.js`, `panel.css` | The metrics panel; zone 9 is the beat clock (tabs, belief, tracking, phase strip, Track Delay by slider or by tapping along with your pulse) |
 | `proto/` | The beat clock on a simulated heart, with clicks to tune the Track Delay by ear (`/proto/`) |
 | `tone-adapter.js` | Tone.js mapping (transport rate, instrument on each beat, closed hi-hat on each blink) |
 | `vendor/` | Pinned, self-hosted dependencies, hashed in `vendor/manifest.json` |

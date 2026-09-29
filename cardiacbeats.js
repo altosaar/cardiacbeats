@@ -1,12 +1,12 @@
 // cardiacbeats engine: webcam video in, `bpm`, `beat`, `face` and `tick`
-// events out, and `blink` with ?blink (A16).
+// events out, and `blink` (A16).
 //
 // Per camera frame (requestVideoFrameCallback) the main thread reads the
 // forehead ROI and pushes one sample; face detection runs in a worker at
 // about 6 Hz; the DSP estimates on every frame, and the beat clock turns
 // beats and rates into a `tick` stream that keeps going through dropouts.
-// With blinks on, the face landmarker runs in a second worker on every
-// frame it is free for. Zero dependencies; the panel and Tone.js adapter
+// For blinks, the face landmarker runs in a second worker on every frame
+// it is free for. Zero dependencies; the panel and Tone.js adapter
 // are separate modules.
 //
 //   const hr = new HeartRateEngine({video});
@@ -34,7 +34,7 @@ const AUDIO_CLOCK_MS = 1000;
 const UNRELIABLE_BEAT_SD_MS = 80;
 
 export const DEFAULT_FLAGS = {detector: 'auto', worker: true, method: 'green', compat: false,
-  clock: 'raw', trackDelayMs: 0, unreliable: true, blink: false};
+  clock: 'raw', trackDelayMs: 0, unreliable: true, blink: 'ear'};
 
 // Face detector in a module worker, or on the main thread (worker: false).
 // detect(bitmap, captureTime) resolves to {face, captureTime, scale,
@@ -133,8 +133,8 @@ export class HeartRateEngine extends EventTarget {
   // ('auto' | 'blaze' | 'haar'), worker, method ('green' | 'pos' | 'chrom'),
   // compat (v0.1.0-equivalent estimator), clock ('raw' | 'hold' | 'ema' |
   // 'kalman'), trackDelayMs (added to every tick's tPlay), unreliable (the
-  // clock also fuses unreliable beats, at 80 ms sd), blink (false | 'ear' |
-  // 'shape': blinks from the eye aspect ratio or the landmarker's eyeBlink
+  // clock also fuses unreliable beats, at 80 ms sd), blink ('ear' | 'shape'
+  // | false: blinks from the eye aspect ratio or the landmarker's eyeBlink
   // scores; the landmarker always runs in a worker). panel: true (after the
   // video) or an element to show the metrics panel in; loaded only when
   // asked for.

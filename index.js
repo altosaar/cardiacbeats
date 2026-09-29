@@ -4,8 +4,9 @@
 // thread), method=green|pos|chrom, compat=1 (v0.1.0 estimator),
 // clock=raw|hold|ema|kalman, trackdelay=<ms> (else the last value set on
 // this browser), unreliable=0 (the clock ignores unreliable beats),
-// blink=1|ear|shape (blinks play a closed hi-hat; 1 is ear), selftest=1 (run the
-// self-test on load), record=1 (whole-run percentiles).
+// blink=0|ear|shape (blinks play a closed hi-hat; on by default, from the
+// eye aspect ratio), selftest=1 (run the self-test on load), record=1
+// (whole-run percentiles).
 
 import {HeartRateEngine, DEFAULT_FLAGS} from './cardiacbeats.js';
 import {Panel} from './panel.js';
@@ -25,7 +26,7 @@ const flags = {
   clock: params.get('clock') || DEFAULT_FLAGS.clock,
   trackDelayMs: Number.isFinite(delay) ? Math.max(TRACK_DELAY_RANGE[0], Math.min(TRACK_DELAY_RANGE[1], Math.round(delay))) : 0,
   unreliable: params.get('unreliable') !== '0',
-  blink: {1: 'ear', ear: 'ear', shape: 'shape'}[params.get('blink')] || false,
+  blink: {0: false, shape: 'shape'}[params.get('blink')] ?? DEFAULT_FLAGS.blink,
 };
 const budgets = await (await fetch(matchMedia('(pointer: coarse)').matches ? 'budgets/phone.json' : 'budgets/desktop.json')).json();
 const video = document.getElementById('webcam');

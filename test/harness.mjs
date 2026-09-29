@@ -237,7 +237,7 @@ async function run(opts) {
         beats: alignedGrid(peaks, opts.bpm, 0, data.now)};
     }
     const clock = query.get('clock') || 'raw';
-    const blink = {1: 'ear', ear: 'ear', shape: 'shape'}[query.get('blink')] || false;
+    const blink = {0: false, shape: 'shape'}[query.get('blink')] ?? 'ear';
     const assertions = tier2 || camera
       ? assessTier2({variant: camera ? 'strong' : opts.fixture, truth: data.truth, events: data.events, windowS: WINDOW_S,
         snapshot, budgets, clock, blink, tEnd: data.now})

@@ -1,5 +1,6 @@
 // Panel zone 9, BEAT CLOCK (v2.1): clock tabs, status line, the rate
-// belief, 60 s of tracking, the phase strip and the Track Delay control.
+// belief, 60 s of tracking, the phase strip and the Track Delay control,
+// set by slider or by tapping along with the pulse.
 //
 // Needs an engine that dispatches `bpm`, `beat`, `tick` and `clock` (an
 // accepted measurement, with the belief before and after) events, exposes
@@ -21,6 +22,29 @@ const BELIEF_BPM = 100;
 const BELIEF_STEP = 20;
 export const TRACK_DELAY_RANGE = [-300, 300];
 export const TRACK_DELAY_KEY = 'cardiacbeats.trackDelayMs';
+const TAPS_NEEDED = 4;
+const TAPS_KEPT = 8;
+const TAP_ROUND_MS = 10000;   // a longer pause starts a new round of taps
+const TAP_WAIT_MS = 700;      // a raw tick (the peak itself) arrives this late
+
+// Tap calibration, as rhythm games set their audio offset: each tap minus
+// the nearest tick (within 40 % of the beat interval), and the median of
+// the last eight. taps and ticks are times in ms; returns {delayMs, n}
+// (delayMs null under four matched taps).
+export function tapDelay(taps, ticks) {
+  const offsets = [];
+  for (const t of taps.slice(-TAPS_KEPT)) {
+    let i = ticks.findIndex(k => k > t);
+    if (i < 0) i = ticks.length;
+    const before = ticks[i - 1], after = ticks[i];
+    const near = after === undefined || (before !== undefined && t - before <= after - t) ? before : after;
+    const ibi = before !== undefined && after !== undefined ? after - before : ticks.length > 1 ? ticks[1] - ticks[0] : NaN;
+    if (near !== undefined && Math.abs(t - near) <= 0.4 * ibi) offsets.push(t - near);
+  }
+  offsets.sort((a, b) => a - b);
+  const n = offsets.length, mid = n >> 1;
+  return {n, delayMs: n < TAPS_NEEDED ? null : n % 2 ? offsets[mid] : (offsets[mid - 1] + offsets[mid]) / 2};
+}
 
 function el(tag, attrs = {}, ...children) {
   const e = document.createElement(tag);
@@ -77,6 +101,20 @@ export class ClockZone {
       b.onclick = () => this.setDelay(f(engine.flags.trackDelayMs), true);
       return b;
     };
+    // Tap along with the pulse: the median offset from the ticks sets the delay
+    this.taps = [];
+    this.tapTicks = [];
+    this.tapButton = el('button', {class: 'tap',
+      title: 'Feel your pulse at your wrist or neck and tap on each beat. After four taps, the delay moves the sound onto your pulse.'},
+      'TAP WITH YOUR PULSE');
+    this.tapText = el('span', {class: 'grow'});
+    this.tapButton.onpointerdown = e => this.tap(e.timeStamp);
+    this.tapButton.onkeydown = e => {
+      if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) {
+        e.preventDefault();
+        this.tap(e.timeStamp);
+      }
+    };
     this.unreliable = el('input', {type: 'checkbox'});
     this.unreliable.checked = !!engine.flags.unreliable;
     this.unreliable.onchange = () => {
@@ -92,9 +130,14 @@ export class ClockZone {
         el('div', {class: 'ends'},
           el('span', {}, '← MOVE BEAT FORWARD', el('br'), '(HEART BEATS BEFORE SOUND)'),
           el('span', {}, 'MOVE BEAT BACKWARD →', el('br'), '(HEART BEATS AFTER SOUND)'))),
+      el('div', {class: 'controls'}, this.tapButton, this.tapText),
       el('label', {class: 'controls'}, this.unreliable, 'ALSO USE UNRELIABLE BEATS (σ 80 MS)'));
 
-    engine.addEventListener('tick', e => this.ticks.push(e.detail));
+    engine.addEventListener('tick', e => {
+      this.ticks.push(e.detail);
+      this.tapTicks.push(e.detail.tTick);
+      while (this.tapTicks[0] < e.detail.tTick - 2 * TAP_ROUND_MS) this.tapTicks.shift();
+    });
     engine.addEventListener('beat', e => this.peaks.push({t: e.detail.tPeak, reliable: e.detail.reliable}));
     engine.addEventListener('clock', e => {
       this.last = {...e.detail, at: performance.now()};
@@ -129,6 +172,21 @@ export class ClockZone {
       this.onFlags?.();
       try { localStorage.setItem(TRACK_DELAY_KEY, String(ms)); } catch {}
     }
+  }
+
+  tap(t) {
+    if (t - (this.taps.at(-1) ?? -Infinity) > TAP_ROUND_MS) this.taps = [];
+    this.taps.push(t);
+    setText(this.tapText, `${this.taps.length} ${this.taps.length === 1 ? 'TAP' : 'TAPS'}`);
+    setTimeout(() => {
+      const {delayMs, n} = tapDelay(this.taps, this.tapTicks);
+      if (delayMs === null) {
+        setText(this.tapText, `${n} OF ${TAPS_NEEDED} TAPS ON A BEAT`);
+        return;
+      }
+      this.setDelay(delayMs, true);
+      setText(this.tapText, `SET FROM ${n} TAPS`);
+    }, TAP_WAIT_MS);
   }
 
   showDelay() {
