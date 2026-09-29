@@ -1,0 +1,209 @@
+{
+  "browser": "chrome",
+  "version": "153.0.8010.54",
+  "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/153.0.0.0 Safari/537.36",
+  "crossOriginIsolated": true,
+  "commit": "4823baa",
+  "ref": "4823baa",
+  "fixture": "noface",
+  "flags": "",
+  "seconds": 30,
+  "warmup": 10,
+  "date": "2026-09-29T00:23:59.575Z",
+  "snapshot": {
+    "detect_ms": {
+      "p50": 7.579264477225779,
+      "p95": 10.215703404649998,
+      "max": 11.380000002682209,
+      "n": 175
+    },
+    "detect_prep_ms": {
+      "p50": 0.12442271957920971,
+      "p95": 0.3717498533116685,
+      "max": 0.6749999970197678,
+      "n": 175
+    },
+    "capture_to_frame_ms": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 900
+    },
+    "frame_task_ms": {
+      "p50": 0.01003672726047436,
+      "p95": 0.4911897231264572,
+      "max": 1.8949999958276749,
+      "n": 900
+    },
+    "render_ms": {
+      "p50": 0,
+      "p95": 0.5480048262994892,
+      "max": 5.394999995827675,
+      "n": 1882
+    },
+    "detect_hz": {
+      "value": 5.747645518065322
+    },
+    "camera_hz": {
+      "value": 30.001200048001902
+    },
+    "long_tasks_per_min": {
+      "value": 0,
+      "total": 0
+    },
+    "frame_drops": {
+      "value": 0,
+      "total": 0
+    },
+    "beat_late_count": {
+      "value": 0,
+      "total": 0
+    },
+    "t_first_frame_s": {
+      "value": 0.09659000000357627
+    },
+    "heap_mb": {
+      "value": 6.776480674743652
+    },
+    "download_kb": {
+      "value": 12659.40234375
+    },
+    "audio_out_ms": {
+      "value": 5.804988662131519
+    }
+  },
+  "fromLoad": {
+    "faceS": null,
+    "bpmS": null
+  },
+  "heap": {
+    "before": {
+      "jsMb": 3.1151580810546875,
+      "wasmMb": null
+    },
+    "after": {
+      "jsMb": 3.6299362182617188,
+      "wasmMb": null
+    },
+    "jsGrowthMbPer10Min": 10.295562744140625,
+    "wasmGrowthMbPer10Min": null
+  },
+  "cpu": {
+    "busyPct": 2,
+    "top": [
+      {
+        "name": "(idle) :0",
+        "pct": 93.7
+      },
+      {
+        "name": "(program) :0",
+        "pct": 4.2
+      },
+      {
+        "name": "tick synthetic-face.js:109",
+        "pct": 0.5
+      },
+      {
+        "name": "drawImage :0",
+        "pct": 0.3
+      },
+      {
+        "name": "createImageBitmap :0",
+        "pct": 0.2
+      },
+      {
+        "name": "draw synthetic-face.js:77",
+        "pct": 0.2
+      },
+      {
+        "name": "fit panel.js:45",
+        "pct": 0.1
+      },
+      {
+        "name": "now :0",
+        "pct": 0.1
+      },
+      {
+        "name": "requestAnimationFrame :0",
+        "pct": 0.1
+      },
+      {
+        "name": "requestVideoFrameCallback :0",
+        "pct": 0.1
+      }
+    ]
+  },
+  "assertions": [
+    {
+      "name": "face never found",
+      "pass": true,
+      "value": "0 face events"
+    },
+    {
+      "name": "never reliable=true",
+      "pass": true,
+      "value": "0 of 0 reliable"
+    },
+    {
+      "name": "frame drops 0",
+      "pass": true,
+      "value": "0.0 /min"
+    },
+    {
+      "name": "budget camera_hz.value >= 29",
+      "pass": true,
+      "value": 30.001
+    },
+    {
+      "name": "budget frame_drops.value <= 0",
+      "pass": true,
+      "value": 0
+    },
+    {
+      "name": "budget capture_to_frame_ms.p95 <= 80",
+      "pass": true,
+      "value": 0
+    },
+    {
+      "name": "budget frame_task_ms.p95 <= 2",
+      "pass": true,
+      "value": 0.491
+    },
+    {
+      "name": "budget frame_task_ms.max <= 16",
+      "pass": true,
+      "value": 1.895
+    },
+    {
+      "name": "budget long_tasks_per_min.value <= 0",
+      "pass": true,
+      "value": 0
+    },
+    {
+      "name": "budget detect_ms.p95 <= 10",
+      "pass": false,
+      "value": 10.216
+    },
+    {
+      "name": "budget detect_hz.value >= 5",
+      "pass": true,
+      "value": 5.748
+    },
+    {
+      "name": "budget render_ms.p95 <= 1",
+      "pass": true,
+      "value": 0.548
+    },
+    {
+      "name": "budget t_first_frame_s.value <= 2",
+      "pass": true,
+      "value": 0.097
+    }
+  ],
+  "counts": {
+    "bpm": 0,
+    "beat": 0,
+    "face": 0
+  },
+  "errors": []
+}

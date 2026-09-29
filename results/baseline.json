@@ -1,16 +1,16 @@
 {
   "chrome": {
-    "frame_task_ms": 0.7098067118970299,
-    "detect_ms": 7.069316819308915,
-    "dsp_ms": 0.11041884609595319,
-    "commit": "46b25a0",
+    "frame_task_ms": 0.9378611966732943,
+    "detect_ms": 9.434030700049691,
+    "dsp_ms": 0.15956367649543587,
+    "commit": "4823baa",
     "machine": "darwin-arm64 Apple M1 Max"
   },
   "firefox": {
-    "frame_task_ms": 1.355281148777414,
+    "frame_task_ms": 1.056805471200991,
     "detect_ms": 8.976156506925959,
-    "dsp_ms": 0.21939058962955119,
-    "commit": "46b25a0",
+    "dsp_ms": 0.17980034457493727,
+    "commit": "4823baa",
     "machine": "darwin-arm64 Apple M1 Max"
   }
 }

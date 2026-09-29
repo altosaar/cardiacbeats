@@ -58,7 +58,8 @@ imports Tone.js; `tone-adapter.js` is the only module that touches it.
 Per camera frame (`requestVideoFrameCallback`) the main thread copies the
 forehead ROI out of the frame (WebCodecs `VideoFrame.copyTo`, or a small
 canvas where WebCodecs is missing), pushes one sample, estimates the rate
-and feeds the beat detector: about 0.6 ms at p95 on an M1 Max. Face
+and feeds the beat detector: 0.9 ms at p95 in Chrome and 1.1 ms in Firefox
+on an M1 Max. Face
 detection runs in a module worker at about 6 Hz and answers with geometry
 stamped with its frame's capture time.
 

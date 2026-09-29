@@ -1,0 +1,410 @@
+{
+  "browser": "chrome",
+  "version": "153.0.8010.54",
+  "commit": "4823baa",
+  "fixture": "selftest",
+  "flags": "",
+  "date": "2026-09-29T00:24:15.858Z",
+  "snapshot": {
+    "capture_to_frame_ms": {
+      "p50": 0,
+      "p95": 0,
+      "max": 0,
+      "n": 360
+    },
+    "frame_task_ms": {
+      "p50": 0.23000000417232513,
+      "p95": 0.9000000059604645,
+      "max": 3.4199999943375587,
+      "n": 360
+    },
+    "detect_ms": {
+      "p50": 8.275000005960464,
+      "p95": 10.29500000178814,
+      "max": 10.850000001490116,
+      "n": 69
+    },
+    "detect_prep_ms": {
+      "p50": 0.1600000038743019,
+      "p95": 0.869999997317791,
+      "max": 1.625,
+      "n": 69
+    },
+    "sample_ms": {
+      "p50": 0.10499999672174454,
+      "p95": 0.41499999910593033,
+      "max": 1.8650000020861626,
+      "n": 359
+    },
+    "face_age_ms": {
+      "p50": 102.290000003577,
+      "p95": 185.4450000053639,
+      "max": 206.21999999851005,
+      "n": 359
+    },
+    "beat_latency_ms": {
+      "p50": -10.194098648533327,
+      "p95": 150.38183473866093,
+      "max": 150.38183473866093,
+      "n": 14
+    },
+    "dsp_ms": {
+      "p50": 0.0949999988079071,
+      "p95": 0.255000002682209,
+      "max": 0.4450000002980232,
+      "n": 179
+    },
+    "capture_to_bpm_ms": {
+      "p50": 2.3400000008932693,
+      "p95": 3.990000002384477,
+      "max": 5.809999999106367,
+      "n": 179
+    },
+    "snr_db": {
+      "p50": 21.815211705977795,
+      "p95": 24.26915730466058,
+      "max": 24.407203967414752,
+      "n": 179
+    },
+    "camera_hz": {
+      "value": 30.101532469017997
+    },
+    "detect_hz": {
+      "value": 5.791172391826231
+    },
+    "estimate_hz": {
+      "value": 30.08963702872831
+    },
+    "long_tasks_per_min": {
+      "value": 0,
+      "total": 0
+    },
+    "frame_drops": {
+      "value": 0,
+      "total": 0
+    },
+    "t_first_frame_s": {
+      "value": 0.17676000000536443
+    },
+    "t_face_s": {
+      "value": 0.008519999995827674
+    },
+    "heap_mb": {
+      "value": 16.227323532104492
+    },
+    "download_kb": {
+      "value": 13013.5693359375
+    },
+    "window_s": {
+      "value": 6.016425
+    },
+    "sample_hz": {
+      "value": 30.084310865671892
+    },
+    "bpm_resolution": {
+      "value": 0.44068814744636553
+    },
+    "t_first_bpm_s": {
+      "value": 6.0415200000032785
+    },
+    "beat_pred_err_ms": {
+      "value": 29.201208620869952
+    }
+  },
+  "heap": {},
+  "assertions": [
+    {
+      "name": "tier 1 compat changing_rate: detrended within 5e-4, same bin",
+      "pass": true,
+      "value": "max |Δ| 2.69e-4, bins identical"
+    },
+    {
+      "name": "tier 1 new changing_rate: spectral within 3 BPM of rate 3 s earlier",
+      "pass": true,
+      "value": "max error 1.17"
+    },
+    {
+      "name": "tier 1 new changing_rate: reliable",
+      "pass": true,
+      "value": "0 of 420 below 3 dB"
+    },
+    {
+      "name": "tier 1 beats changing_rate: timing sd ≤ 50 ms, false or missed ≤ 2 %",
+      "pass": true,
+      "value": "sd 11.6 ms, mean 27.0 ms, 0 false, 0 missed of 20"
+    },
+    {
+      "name": "tier 1 beats changing_rate: IBI rate within 3 BPM after 2 beats",
+      "pass": true,
+      "value": "max error 2.23 over 18"
+    },
+    {
+      "name": "tier 1 compat irregular_ibi: detrended within 5e-4, same bin",
+      "pass": true,
+      "value": "max |Δ| 2.56e-4, bins identical"
+    },
+    {
+      "name": "tier 1 new irregular_ibi: spectral within 3 BPM of mean rate",
+      "pass": true,
+      "value": "max error 2.57"
+    },
+    {
+      "name": "tier 1 new irregular_ibi: reliable",
+      "pass": true,
+      "value": "0 of 420 below 3 dB"
+    },
+    {
+      "name": "tier 1 beats irregular_ibi: timing sd ≤ 50 ms, false or missed ≤ 2 %",
+      "pass": true,
+      "value": "sd 48.9 ms, mean 7.8 ms, 0 false, 0 missed of 17"
+    },
+    {
+      "name": "tier 1 beats irregular_ibi: IBI rate within 3 BPM after 2 beats",
+      "pass": false,
+      "value": "max error 6.78 over 15",
+      "known": "beat timing on ±10 % random intervals"
+    },
+    {
+      "name": "tier 1 compat noise_only: detrended within 5e-4, same bin",
+      "pass": true,
+      "value": "max |Δ| 2.71e-4, bins identical"
+    },
+    {
+      "name": "tier 1 new noise_only: unreliable on ≥ 95 %",
+      "pass": true,
+      "value": "100.0 %"
+    },
+    {
+      "name": "tier 1 compat sine_055: detrended within 5e-4, same bin",
+      "pass": true,
+      "value": "max |Δ| 3.22e-4, bins identical"
+    },
+    {
+      "name": "tier 1 new sine_055: mean BPM error ≤ 1.0",
+      "pass": true,
+      "value": "MAE 0.266, max 1.024 over 420"
+    },
+    {
+      "name": "tier 1 new sine_055: reliable",
+      "pass": true,
+      "value": "0 of 420 below 3 dB"
+    },
+    {
+      "name": "tier 1 beats sine_055: timing sd ≤ 50 ms, false or missed ≤ 2 %",
+      "pass": true,
+      "value": "sd 18.5 ms, mean 1.3 ms, 0 false, 0 missed of 13"
+    },
+    {
+      "name": "tier 1 beats sine_055: prediction sd ≤ 60 ms",
+      "pass": true,
+      "value": "sd 16.9 ms, mean -0.8 ms over 8"
+    },
+    {
+      "name": "tier 1 compat sine_072: detrended within 5e-4, same bin",
+      "pass": true,
+      "value": "max |Δ| 2.64e-4, bins identical"
+    },
+    {
+      "name": "tier 1 new sine_072: mean BPM error ≤ 1.0",
+      "pass": true,
+      "value": "MAE 0.163, max 0.510 over 420"
+    },
+    {
+      "name": "tier 1 new sine_072: reliable",
+      "pass": true,
+      "value": "0 of 420 below 3 dB"
+    },
+    {
+      "name": "tier 1 beats sine_072: timing sd ≤ 50 ms, false or missed ≤ 2 %",
+      "pass": true,
+      "value": "sd 8.4 ms, mean 0.2 ms, 0 false, 0 missed of 17"
+    },
+    {
+      "name": "tier 1 beats sine_072: prediction sd ≤ 60 ms",
+      "pass": true,
+      "value": "sd 13.8 ms, mean -1.2 ms over 12"
+    },
+    {
+      "name": "tier 1 compat sine_100: detrended within 5e-4, same bin",
+      "pass": true,
+      "value": "max |Δ| 2.30e-4, bins identical"
+    },
+    {
+      "name": "tier 1 new sine_100: mean BPM error ≤ 1.0",
+      "pass": true,
+      "value": "MAE 0.399, max 0.852 over 420"
+    },
+    {
+      "name": "tier 1 new sine_100: reliable",
+      "pass": true,
+      "value": "0 of 420 below 3 dB"
+    },
+    {
+      "name": "tier 1 beats sine_100: timing sd ≤ 50 ms, false or missed ≤ 2 %",
+      "pass": true,
+      "value": "sd 12.3 ms, mean 1.7 ms, 0 false, 0 missed of 23"
+    },
+    {
+      "name": "tier 1 beats sine_100: prediction sd ≤ 60 ms",
+      "pass": true,
+      "value": "sd 14.1 ms, mean -1.9 ms over 18"
+    },
+    {
+      "name": "tier 1 compat sine_150: detrended within 5e-4, same bin",
+      "pass": true,
+      "value": "max |Δ| 2.33e-4, bins identical"
+    },
+    {
+      "name": "tier 1 new sine_150: mean BPM error ≤ 1.0",
+      "pass": true,
+      "value": "MAE 0.176, max 0.464 over 420"
+    },
+    {
+      "name": "tier 1 new sine_150: reliable",
+      "pass": true,
+      "value": "0 of 420 below 3 dB"
+    },
+    {
+      "name": "tier 1 beats sine_150: timing sd ≤ 50 ms, false or missed ≤ 2 %",
+      "pass": true,
+      "value": "sd 7.2 ms, mean -0.5 ms, 0 false, 0 missed of 35"
+    },
+    {
+      "name": "tier 1 beats sine_150: prediction sd ≤ 60 ms",
+      "pass": true,
+      "value": "sd 10.6 ms, mean 0.1 ms over 30"
+    },
+    {
+      "name": "tier 2 face within 1 s",
+      "pass": true,
+      "value": "175 ms"
+    },
+    {
+      "name": "tier 2 ROI ≥ 95 % inside skin",
+      "pass": true,
+      "value": "worst 100.0 %"
+    },
+    {
+      "name": "tier 2 BPM within 2 after window + 1 s",
+      "pass": true,
+      "value": "max error 0.40 over 150"
+    },
+    {
+      "name": "tier 2 beat sd ≤ 50 ms after third beat",
+      "pass": true,
+      "value": "sd 7.9 ms, mean offset 29.3 ms, 7/15 matched, 0 false"
+    },
+    {
+      "name": "tier 2 frame drops 0",
+      "pass": true,
+      "value": "0.0 /min"
+    },
+    {
+      "name": "tier 2 budget camera_hz.value >= 29",
+      "pass": true,
+      "value": 30.102
+    },
+    {
+      "name": "tier 2 budget frame_drops.value <= 0",
+      "pass": true,
+      "value": 0
+    },
+    {
+      "name": "tier 2 budget capture_to_frame_ms.p95 <= 80",
+      "pass": true,
+      "value": 0
+    },
+    {
+      "name": "tier 2 budget sample_ms.p95 <= 0.5",
+      "pass": true,
+      "value": 0.415
+    },
+    {
+      "name": "tier 2 budget frame_task_ms.p95 <= 2",
+      "pass": true,
+      "value": 0.9
+    },
+    {
+      "name": "tier 2 budget frame_task_ms.max <= 16",
+      "pass": true,
+      "value": 3.42
+    },
+    {
+      "name": "tier 2 budget long_tasks_per_min.value <= 0",
+      "pass": true,
+      "value": 0
+    },
+    {
+      "name": "tier 2 budget detect_ms.p95 <= 10",
+      "pass": false,
+      "value": 10.295
+    },
+    {
+      "name": "tier 2 budget detect_hz.value >= 5",
+      "pass": true,
+      "value": 5.791
+    },
+    {
+      "name": "tier 2 budget face_age_ms.p95 <= 250",
+      "pass": true,
+      "value": 185.445
+    },
+    {
+      "name": "tier 2 budget dsp_ms.p95 <= 0.3",
+      "pass": true,
+      "value": 0.255
+    },
+    {
+      "name": "tier 2 budget estimate_hz.value >= 29",
+      "pass": true,
+      "value": 30.09
+    },
+    {
+      "name": "tier 2 budget capture_to_bpm_ms.p95 <= 50",
+      "pass": true,
+      "value": 3.99
+    },
+    {
+      "name": "tier 2 budget beat_latency_ms.p95 <= 300",
+      "pass": true,
+      "value": 150.382
+    },
+    {
+      "name": "tier 2 budget beat_pred_err_ms.value <= 60",
+      "pass": true,
+      "value": 29.201
+    },
+    {
+      "name": "tier 2 budget window_s.value in [5.9,6.1]",
+      "pass": true,
+      "value": 6.016
+    },
+    {
+      "name": "tier 2 budget sample_hz.value in [29.5,30.5]",
+      "pass": true,
+      "value": 30.084
+    },
+    {
+      "name": "tier 2 budget bpm_resolution.value <= 0.5",
+      "pass": true,
+      "value": 0.441
+    },
+    {
+      "name": "tier 2 budget t_first_frame_s.value <= 2",
+      "pass": true,
+      "value": 0.177
+    },
+    {
+      "name": "tier 2 budget t_face_s.value <= 1",
+      "pass": true,
+      "value": 0.009
+    },
+    {
+      "name": "tier 2 budget t_first_bpm_s.value <= 6.5",
+      "pass": true,
+      "value": 6.042
+    }
+  ],
+  "counts": {},
+  "errors": []
+}
