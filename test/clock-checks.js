@@ -121,8 +121,10 @@ export function scoreClock({mode, truth, spans, beats, ticks, tEnd}) {
     c.pass = c.span[1] - c.span[0] < MIN_RATE_SPAN_MS || Math.abs(c.tickBpm - c.trueBpm) <= COUNT_TOL * c.trueBpm;
   }
 
-  // Cover: reliable peaks with a tick within 150 ms (the panel's COVERED)
-  const covered = reliablePeaks.filter(p => tTicks.length && Math.abs(nearest(tTicks, p) - p) <= 150).length;
+  // Cover: reliable peaks with a tick within 150 ms (the panel's COVERED),
+  // from the third reliable peak on (the clock's first lock)
+  const scored = reliablePeaks.slice(SKIP_BEATS);
+  const covered = scored.filter(p => tTicks.length && Math.abs(nearest(tTicks, p) - p) <= 150).length;
   const reliableMs = spans.reduce((s, [a, b]) => s + b - a, 0);
   const trueInReliable = truth.filter(t => spans.some(s => inside(t, s))).length;
   return {
@@ -138,7 +140,7 @@ export function scoreClock({mode, truth, spans, beats, ticks, tEnd}) {
     relockDetectedWorst: Math.max(0, ...relocksDetected),
     counts,
     countsFailed: counts.filter(c => !c.pass).length,
-    cover: reliablePeaks.length ? covered / reliablePeaks.length : NaN,
+    cover: scored.length ? covered / scored.length : NaN,
     // raw: the share of true beats in reliable spans that got a tick
     trueCover: trueInReliable ? truth.filter(t => spans.some(s => inside(t, s)) && tTicks.length &&
       Math.abs(nearest(tTicks, t) - t) <= 150).length / trueInReliable : NaN,

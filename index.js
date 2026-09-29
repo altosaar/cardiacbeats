@@ -2,28 +2,41 @@
 //
 // URL flags: detector=auto|blaze|haar, worker=0 (detect on the main
 // thread), method=green|pos|chrom, compat=1 (v0.1.0 estimator),
+// clock=raw|hold|ema|kalman, trackdelay=<ms> (else the last value set on
+// this browser), unreliable=1 (the clock also uses unreliable beats),
 // selftest=1 (run the self-test on load), record=1 (whole-run percentiles).
 
 import {HeartRateEngine, DEFAULT_FLAGS} from './cardiacbeats.js';
 import {Panel} from './panel.js';
+import {TRACK_DELAY_KEY, TRACK_DELAY_RANGE} from './panel-clock.js';
 import {connectTone} from './tone-adapter.js';
 
 const params = new URLSearchParams(location.search);
+// Track Delay: the URL, else this browser's last setting (a convenience)
+let stored = null;
+try { stored = localStorage.getItem(TRACK_DELAY_KEY); } catch {}
+const delay = Number(params.get('trackdelay') ?? stored ?? 0);
 const flags = {
   detector: params.get('detector') || DEFAULT_FLAGS.detector,
   worker: params.get('worker') !== '0',
   method: params.get('method') || DEFAULT_FLAGS.method,
   compat: params.get('compat') === '1',
+  clock: params.get('clock') || DEFAULT_FLAGS.clock,
+  trackDelayMs: Number.isFinite(delay) ? Math.max(TRACK_DELAY_RANGE[0], Math.min(TRACK_DELAY_RANGE[1], Math.round(delay))) : 0,
+  unreliable: params.get('unreliable') === '1',
 };
 const budgets = await (await fetch(matchMedia('(pointer: coarse)').matches ? 'budgets/phone.json' : 'budgets/desktop.json')).json();
 const video = document.getElementById('webcam');
 const hr = new HeartRateEngine({video, keepAll: params.has('record'), ...flags});
 window.hr = hr;
 
-const changed = Object.fromEntries(Object.entries(flags).filter(([k, v]) => v !== DEFAULT_FLAGS[k]));
-const panel = new Panel(document.getElementById('panel'), hr, {video, budgets, flags: changed, onStart: start, onSelfTest: selfTest});
+// The TRUE row of the phase strip, when the harness serves a synthetic face
+const truth = () => window.__fixture?.truth.beatTimes(performance.now() + 5000);
+const panel = new Panel(document.getElementById('panel'), hr, {video, budgets, flags, defaults: DEFAULT_FLAGS, truth,
+  onStart: start, onSelfTest: selfTest});
+window.panel = panel;
 hr.addEventListener('log', e => panel.log(e.detail.message));
-commitHash().then(hash => { if (hash) panel.meta.textContent += ` ${hash}`; });
+commitHash().then(hash => { if (hash) panel.setHash(hash); });
 if (!crossOriginIsolated) panel.log('not cross-origin isolated: timers are coarse');
 
 // Short commit hash, when the server exposes .git (test/serve.mjs does)
@@ -53,7 +66,7 @@ async function start() {
   try {
     await audio;
     connectTone(hr, Tone);
-    panel.log('audio on: a kick on each predicted beat');
+    panel.log(`audio on: a kick on each ${hr.flags.clock === 'raw' ? 'predicted beat' : 'tick'}`);
   } catch (e) {
     panel.log(`audio off: ${e.message}`);
   }

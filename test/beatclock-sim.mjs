@@ -1,5 +1,7 @@
 // Node test: run each clock mode against the same simulated stream and report
 // continuity, timing error vs the true beats, coasting and re-lock behaviour.
+//
+// Usage: node test/beatclock-sim.mjs [seconds=300] [reliable=0.6] [seed=7] [--trace]
 import { createBeatClock } from '../beatclock.js';
 import { createSim } from '../proto/sim.js';
 

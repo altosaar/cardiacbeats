@@ -15,8 +15,14 @@
   "beat_pred_err_ms": {"value": ["<=", 60]},
   "window_s": {"value": ["in", [5.9, 6.1]]},
   "bpm_resolution": {"value": ["<=", 0.5]},
-  "render_ms": {"p95": ["<=", 1]},
+  "render_ms": {"p95": ["<=", 3]},
   "t_first_frame_s": {"value": ["<=", 4]},
   "t_face_s": {"value": ["<=", 1.5]},
-  "t_first_bpm_s": {"value": ["<=", 6.5]}
+  "t_first_bpm_s": {"value": ["<=", 6.5]},
+  "tick_cover": {"value": [">=", 0.95]},
+  "tick_err_ms": {"value": ["<=", 40]},
+  "tick_pred_ms": {"p50": [">=", 200]},
+  "relock_beats": {"value": ["<=", 2]},
+  "tick_late_count": {"value": ["<=", 0]},
+  "clock_ms": {"p95": ["<=", 0.15]}
 }

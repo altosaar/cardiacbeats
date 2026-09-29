@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>cardiacbeats beat clock</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="../panel.css">
+  <style>
+    .sim { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 4px 8px; }
+    .sim input[type="range"] { flex: 1; min-width: 120px; accent-color: var(--fg); }
+    .sim button { border: var(--b) solid var(--fg); padding: 0 8px; }
+  </style>
+</head>
+<body>
+  <main id="panel" class="panel"></main>
+  <script type="module">
+    // Beat clock prototype (v2.1): panel zone 9 on the simulated engine in
+    // sim.js, no camera. A low click plays on each tick at tPlay and a soft
+    // high click on each true beat, so the Track Delay can be tuned by ear:
+    // drag until the two clicks coincide.
+    import {createSim} from './sim.js';
+    import {createBeatClock} from '../beatclock.js';
+    import {TickStats} from '../tickstats.js';
+    import {Metrics} from '../metrics.js';
+    import {fit} from '../panel.js';
+    import {ClockZone, TRACK_DELAY_KEY} from '../panel-clock.js';
+
+    const FPS = 30;
+    const TRUE_AHEAD_MS = 150;
+
+    // The engine's clock side, fed by the simulator instead of a camera
+    class SimEngine extends EventTarget {
+      constructor(flags) {
+        super();
+        this.flags = {clock: 'kalman', trackDelayMs: 0, unreliable: false, ...flags};
+        this.clock = createBeatClock({mode: this.flags.clock, trackDelayMs: this.flags.trackDelayMs,
+          unreliableSdMs: this.flags.unreliable ? 80 : 0});
+        this.perf = new Metrics();
+        this.stats = new TickStats(this.perf);
+        this.sim = createSim({seed: 7});
+        this.reliable = false;
+        this.truth = [];
+      }
+      setFlags(flags, {log = true} = {}) {
+        const old = this.flags;
+        this.flags = {...old, ...flags};
+        if (log) this.dispatchEvent(new CustomEvent('log', {detail: {message: `flags ${Object.entries(flags).map(([k, v]) => `${k}=${v}`).join(' ')}`}}));
+        if (this.flags.clock !== old.clock) this.clock.setMode(this.flags.clock);
+        if (this.flags.trackDelayMs !== old.trackDelayMs) this.clock.setTrackDelay(this.flags.trackDelayMs);
+        this.clock.options.unreliableSdMs = this.flags.unreliable ? 80 : 0;
+      }
+      metrics() {
+        return this.perf.snapshot();
+      }
+      step(now) {
+        const {events, truth} = this.sim.step(now);
+        this.truth.push(...truth);
+        while (this.truth.length && this.truth[0] < now - 10000) this.truth.shift();
+        for (const e of events) {
+          if (e.type === 'bpm') {
+            this.reliable = e.reliable;
+            this.dispatchEvent(new CustomEvent('bpm', {detail: e}));
+            this.clock.onRate(e);
+          } else {
+            this.dispatchEvent(new CustomEvent('beat', {detail: e}));
+            this.clock.onBeat(e);
+            if (e.reliable) this.stats.onPeak(e.tPeak);
+          }
+        }
+        const {ticks, updates} = this.clock.advance(now);
+        for (const k of ticks) {
+          this.stats.onTick(k, now);
+          this.dispatchEvent(new CustomEvent('tick', {detail: k}));
+        }
+        for (const u of updates) this.dispatchEvent(new CustomEvent('clock', {detail: u}));
+        this.stats.onFrame(now, this.reliable, this.clock.state());
+      }
+    }
+
+    const params = new URLSearchParams(location.search);
+    let stored = null;
+    try { stored = localStorage.getItem(TRACK_DELAY_KEY); } catch {}
+    const engine = new SimEngine({clock: params.get('clock') || 'kalman', trackDelayMs: Number(params.get('trackdelay') ?? stored ?? 0) || 0});
+    window.engine = engine;
+
+    const el = (tag, attrs = {}, ...children) => {
+      const e = document.createElement(tag);
+      for (const [k, v] of Object.entries(attrs)) k === 'class' ? e.className = v : e.setAttribute(k, v);
+      e.append(...children);
+      return e;
+    };
+    const root = document.getElementById('panel');
+    const logEl = el('pre', {class: 'log box'});
+    const lines = [];
+    const log = line => {
+      lines.push(`${(performance.now() / 1000).toFixed(1).padStart(7)}  ${line}`);
+      if (lines.length > 200) lines.shift();
+      logEl.textContent = lines.join('\n');
+      logEl.scrollTop = logEl.scrollHeight;
+    };
+    engine.addEventListener('log', e => log(e.detail.message));
+    const zone = new ClockZone(engine, {fit, log, truth: () => {
+      const next = engine.sim.nextTrueBeat();
+      return Number.isFinite(next) ? [...engine.truth, next] : engine.truth;
+    }});
+
+    const audioButton = el('button', {}, 'AUDIO');
+    const dropout = el('button', {}, 'DROPOUT 8 S');
+    const step = el('button', {}, 'STEP +20');
+    const quality = el('input', {type: 'range', min: 0, max: 100, value: 60, 'aria-label': 'Signal quality'});
+    const qualityText = el('span', {}, 'RELIABLE 60 %');
+    const trueText = el('span', {}, '');
+    dropout.onclick = () => { engine.sim.forceDropout(8000); log('dropout 8 s'); };
+    step.onclick = () => { engine.sim.stepRate(20); log('rate +20 BPM'); };
+    quality.oninput = () => {
+      engine.sim.setReliableFrac(quality.value / 100);
+      qualityText.textContent = `RELIABLE ${quality.value} %`;
+    };
+    root.append(
+      el('header', {class: 'head box'}, el('span', {class: 'title l'}, 'BEAT CLOCK PROTOTYPE'), audioButton),
+      el('div', {class: 'sim box'}, dropout, step, el('span', {}, 'SIGNAL'), quality, qualityText, trueText),
+      zone.box, logEl);
+
+    // Audio: a low click on each tick at tPlay, a soft high click on each true beat
+    let audio = null, clock = null;
+    const toAudio = t => {
+      const now = performance.now();
+      if (!clock || now - clock.at > 1000) {
+        const ts = audio.getOutputTimestamp?.();
+        clock = ts?.performanceTime > 0 ? {c: ts.contextTime, p: ts.performanceTime, at: now} : {c: audio.currentTime, p: now, at: now};
+      }
+      return clock.c + (t - clock.p) / 1000;
+    };
+    const click = (at, freq, gain) => {
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.frequency.value = freq;
+      g.gain.setValueAtTime(gain, at);
+      g.gain.exponentialRampToValueAtTime(0.001, at + 0.06);
+      o.connect(g).connect(audio.destination);
+      o.start(at);
+      o.stop(at + 0.07);
+    };
+    let late = 0, trueScheduled = -Infinity;
+    audioButton.onclick = async () => {
+      if (audio) {
+        await audio.close();
+        audio = null;
+        audioButton.removeAttribute('aria-pressed');
+        return;
+      }
+      audio = new AudioContext();
+      clock = null;
+      audioButton.setAttribute('aria-pressed', 'true');
+      log('audio on: low click = tick at tPlay, high click = true beat');
+    };
+    engine.addEventListener('tick', ({detail: k}) => {
+      if (!audio) return;
+      const at = toAudio(k.tPlay);
+      if (at < audio.currentTime) late++;
+      click(Math.max(at, audio.currentTime), 90, 0.9);
+    });
+
+    // The simulated camera: 30 frames a second
+    setInterval(() => {
+      const now = performance.now();
+      engine.step(now);
+      const next = engine.sim.nextTrueBeat();
+      if (audio && next - now < TRUE_AHEAD_MS && next > trueScheduled + 250) {
+        trueScheduled = next;
+        click(Math.max(toAudio(next), audio.currentTime), 1600, 0.12);
+      }
+    }, 1000 / FPS);
+
+    // Zone 9 text at 4 Hz, canvases every frame
+    setInterval(() => {
+      zone.updateText(engine.metrics());
+      trueText.textContent = `TRUE ${engine.sim.trueBpm(performance.now()).toFixed(1)} BPM · LATE ${late}`;
+    }, 250);
+    const fg = () => getComputedStyle(document.documentElement).getPropertyValue('--fg').trim() || '#000';
+    let color = fg();
+    matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { color = fg(); });
+    const frame = () => {
+      requestAnimationFrame(frame);
+      zone.draw(color);
+    };
+    requestAnimationFrame(frame);
+  </script>
+</body>
+</html>

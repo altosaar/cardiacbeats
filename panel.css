@@ -39,6 +39,18 @@ td.bar > div { height: 8px; background: currentColor; }
 .plot.wave { height: 96px; }
 .plot.spectrum { height: 96px; }
 .plot.strip { height: 128px; }
+.clock .tabs { display: flex; align-items: stretch; border-bottom: var(--b) solid var(--fg); }
+.clock .tabs .name { flex: 1; padding: 4px 8px; }
+.clock .about, .clock .status { padding: 2px 8px; }
+.clock .status { font-variant-numeric: tabular-nums; border-bottom: var(--b) solid var(--fg); }
+.plot.belief { height: 96px; border-bottom: var(--b) solid var(--fg); }
+.plot.tracking { height: 96px; border-bottom: var(--b) solid var(--fg); }
+.plot.phase { height: 76px; border-bottom: var(--b) solid var(--fg); }
+.clock .controls { display: flex; align-items: center; gap: 8px; padding: 4px 8px; }
+.clock .controls button { border: var(--b) solid var(--fg); padding: 0 8px; }
+.clock .controls input[type="range"] { flex: 1; min-width: 0; accent-color: var(--fg); }
+.clock .controls input[type="checkbox"] { accent-color: var(--fg); margin: 0; }
+.clock .delay { min-width: 7ch; text-align: right; font-variant-numeric: tabular-nums; }
 .log { margin: 0; padding: 4px 8px; height: calc(12 * 1.25em + 8px); overflow-y: auto; }
 
 @media (max-width: 480px) {

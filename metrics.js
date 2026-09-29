@@ -32,6 +32,18 @@ export const METRICS = [
   ['beat_late_count', 'output', 'late beats', '/min'],
   ['audio_out_ms', 'output', 'audio out', 'ms'],
   ['render_ms', 'output', 'render', 'ms'],
+  ['tick_hz', 'clock', 'tick rate', 'Hz'],
+  ['tick_cover', 'clock', 'covered', ''],
+  ['tick_err_ms', 'clock', 'tick sd', 'ms'],
+  ['tick_pred_ms', 'clock', 'tick ahead', 'ms'],
+  ['coast_s', 'clock', 'coasting', 's'],
+  ['relock_beats', 'clock', 're-lock', 'beats'],
+  ['sigma_bpm', 'clock', 'rate sd', 'BPM'],
+  ['sigma_phase_ms', 'clock', 'phase sd', 'ms'],
+  ['reliable_frac', 'clock', 'reliable', ''],
+  ['track_delay_ms', 'clock', 'track delay', 'ms'],
+  ['tick_late_count', 'clock', 'late ticks', '/min'],
+  ['clock_ms', 'clock', 'clock', 'ms'],
   ['heap_mb', 'memory', 'js heap', 'MB'],
   ['wasm_heap_mb', 'memory', 'wasm heap', 'MB'],
   ['t_first_frame_s', 'startup', 'first frame', 's'],
@@ -48,22 +60,25 @@ class Ring {
     this.n = 0;
     this.max = -Infinity;
     this.hist = keepAll ? new Map() : null;
+    this.keys = null;           // hist's buckets in order, until a new one appears
   }
   push(v) {
     this.values[this.n++ % RING] = v;
     if (v > this.max) this.max = v;
     if (this.hist) {
       const b = v === 0 ? 0 : Math.sign(v) * (1 + Math.round(Math.log(Math.max(Math.abs(v) * 1e6, 1)) / BUCKET));
-      this.hist.set(b, (this.hist.get(b) || 0) + 1);
+      const c = this.hist.get(b);
+      if (c === undefined) this.keys = null;
+      this.hist.set(b, (c || 0) + 1);
     }
   }
   stats() {
     if (this.hist) {
-      const buckets = [...this.hist].sort((a, b) => a[0] - b[0]);
+      this.keys ??= [...this.hist.keys()].sort((a, b) => a - b);
       const q = p => {
         let seen = 0;
-        for (const [b, c] of buckets) {
-          seen += c;
+        for (const b of this.keys) {
+          seen += this.hist.get(b);
           if (seen > p * this.n) return b === 0 ? 0 : Math.sign(b) * Math.exp((Math.abs(b) - 1) * BUCKET) / 1e6;
         }
       };

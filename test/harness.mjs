@@ -2,7 +2,7 @@
 // fixture's expectations and the metric budgets.
 //
 // Usage: node test/harness.mjs [--browser chrome|chromium|firefox]
-//   [--fixture strong|weak|motion|appears_at_5s|noface|camera|tier1|selftest] [--flags detector=blaze]
+//   [--fixture strong|weak|motion|appears_at_5s|noface|flicker|camera|tier1|selftest] [--flags clock=kalman]
 //   [--seconds 60] [--warmup 10] [--budgets budgets/desktop.json|none]
 //   [--ref <git ref>] [--baseline results/baseline.json] [--write-baseline] [--headed]
 //   [--screenshot out.png] [--no-profile]
@@ -78,7 +78,7 @@ function initScript({variant, bpm}) {
   const keep = (key, value) => (Array.isArray(value) && value.length > 16) || ArrayBuffer.isView(value) ? undefined : value;
   (function attach() {
     if (!window.hr) return setTimeout(attach, 20);
-    for (const type of ['bpm', 'beat', 'face']) {
+    for (const type of ['bpm', 'beat', 'face', 'tick']) {
       window.hr.addEventListener(type, e => window.__record(type, JSON.stringify(e.detail, keep)));
     }
   })();
@@ -234,8 +234,10 @@ async function run(opts) {
       data.truth = {bpm: opts.bpm, skinPolygon: SKIN_POLYGON, motionPx: 0, t0: 0, appearsAt: null,
         beats: alignedGrid(peaks, opts.bpm, 0, data.now)};
     }
+    const clock = query.get('clock') || 'raw';
     const assertions = tier2 || camera
-      ? assessTier2({variant: camera ? 'strong' : opts.fixture, truth: data.truth, events: data.events, windowS: WINDOW_S, snapshot, budgets})
+      ? assessTier2({variant: camera ? 'strong' : opts.fixture, truth: data.truth, events: data.events, windowS: WINDOW_S,
+        snapshot, budgets, clock, tEnd: data.now})
       : [];
     const growth = (a, b) => a === null || b === null ? null : (b - a) / opts.seconds * 600;
     const heapResult = {before: heapBefore, after: heapAfter,
@@ -262,7 +264,7 @@ async function run(opts) {
       browser: opts.browser, version: browser.version(), userAgent: data.userAgent, crossOriginIsolated: data.isolated,
       commit, ref: opts.ref, fixture: opts.fixture, flags: opts.flags, seconds: opts.seconds, warmup: opts.warmup,
       date: new Date().toISOString(), snapshot, fromLoad, heap: heapResult, cpu, assertions,
-      counts: Object.fromEntries(['bpm', 'beat', 'face'].map(t => [t, data.events.filter(e => e.type === t).length])),
+      counts: Object.fromEntries(['bpm', 'beat', 'face', 'tick'].map(t => [t, data.events.filter(e => e.type === t).length])),
       errors,
     };
   } finally {

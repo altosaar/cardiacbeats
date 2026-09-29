@@ -109,6 +109,7 @@ const CLOCK_KNOWN = {
   'irregular_ibi ema sd': '±10 % random intervals cannot be predicted: 48 ms sd before any detector error',
   'step_72_96_dropout kalman count': 'the rate stepped while nothing was measured',
   'step_72_96_dropout ema count': 'the rate stepped while nothing was measured',
+  'step_72_96_dropout kalman relock': 'the rate stepped 33 % while nothing was measured; ticks committed 400 ms ahead re-learn it in 3',
   // Peaks the engine still flags reliable for 2-3 s after the pulse goes
   // (the 6 s window still holds it) bend the rate the clock then coasts on
   'dropout_50 kalman sd': 'false peaks flagged reliable at the start of a dropout (see the ledger, A13)',

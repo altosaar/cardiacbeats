@@ -22,6 +22,9 @@ export const VARIANTS = {
   motion: {amplitude: 0.01, motionPx: 4, motionHz: 0.2},
   appears_at_5s: {amplitude: 0.01, appearsAtS: 5},
   noface: {amplitude: 0.01, appearsAtS: Infinity},
+  // The pulse stops for 8 s twice, so the real detector and SNR make the
+  // dropout (v2.1 beat clock)
+  flicker: {amplitude: 0.01, offS: [[20, 28], [45, 53]]},
 };
 
 const DRIFT = 0.03;        // Peak luminance drift, fraction
@@ -77,7 +80,8 @@ export async function createFrames({variant = 'strong', bpm = 72, fps = 30, drif
   function draw(i) {
     const t = i / fps;
     if (t >= (v.appearsAtS ?? 0)) {
-      const gain = 1 + v.amplitude * Math.sin(2 * Math.PI * f * t);
+      const off = v.offS?.some(([a, b]) => t >= a && t < b);
+      const gain = 1 + (off ? 0 : v.amplitude * Math.sin(2 * Math.PI * f * t));
       const d = work.data;
       for (let k = 0; k < skinIdx.length; k++) d[skinIdx[k]] = baseGreen[k] * gain + 0.5;
       if (faceDrawn) frameCtx.putImageData(work, 0, 0, bx, by, bw, bh);
@@ -130,6 +134,8 @@ export async function syntheticFace({variant = 'strong', bpm = 72, fps = 30} = {
       skinPolygon: SKIN_POLYGON,
       motionPx: v.motionPx || 0,
       appearsAt: () => t0 + (v.appearsAtS ?? 0) * 1000,
+      // [start, end] ms spans without a pulse
+      offSpans: () => (v.offS || []).map(([a, b]) => [t0 + a * 1000, t0 + b * 1000]),
       // Nominal draw time of frame index i, in performance.now() ms
       frameTime: i => t0 + i * 1000 / fps,
       // Beat (sin peak) times in performance.now() ms up to `until`

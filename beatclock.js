@@ -17,7 +17,8 @@
 
 export const DEFAULTS = Object.freeze({
   mode: 'kalman',
-  lookaheadMs: 350,         // ticks are committed this far ahead of their time
+  lookaheadMs: 400,         // ticks are committed this far ahead of their time
+  minLeadMs: 20,            // … and never with tPlay closer than this to now
   trackDelayMs: 0,          // added to tTick to give tPlay (Ableton: Track Delay)
   minIbiMs: 250,            // never two ticks closer than this (240 BPM)
   bpmMin: 42,
@@ -239,8 +240,8 @@ export function createBeatClock(options = {}) {
     // raw: nothing is filtered; remember the engine's own rate for display.
     rawRate = { bpm: r.bpm, sdBpm, t: tState };
     if (mode === 'raw') { tLastMeas = tState; return; }
-    const prior = belief0();
     if (!haveRate) {
+      const prior = belief0();
       init(z, sdBpm / 60);
       tLastMeas = tLastRate = tState;
       updates.push({ kind: 'rate', t: tState, bpm: r.bpm, sdBpm, prior, post: belief0() });
@@ -251,6 +252,7 @@ export function createBeatClock(options = {}) {
     // a whole window, so under a drifting rate it lags by half a window.
     if (tState - tLastBeat < opt.rateHoldoffMs) return;
     tLastRate = tState;
+    const prior = belief0();
     let ok;
     if (mode === 'kalman') {
       ok = kalmanUpdate(0, 1, z - f, (sdBpm / 60) ** 2, 'rate');
@@ -308,7 +310,9 @@ export function createBeatClock(options = {}) {
       let n = Math.floor(phi) + 1;
       if (n <= lastN) n = lastN + 1;
       let tN = tNow + ((n - phi) / f) * 1000;
-      while (tN < tLastTick + opt.minIbiMs) { n++; tN += 1000 / f; }
+      // Never a tick already due to play: after a correction that brings
+      // the next beat closer than the Track Delay allows, skip to the next
+      while (tN < tLastTick + opt.minIbiMs || tN + opt.trackDelayMs < tNow + opt.minLeadMs) { n++; tN += 1000 / f; }
       if (tN - tNow <= opt.lookaheadMs) {
         lastN = n;
         tLastTick = tN;

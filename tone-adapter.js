@@ -1,5 +1,6 @@
-// Tone.js adapter: the rate drives the transport, and each beat triggers
-// an instrument. The engine never imports Tone.js; pass the namespace in.
+// Tone.js adapter: the rate drives the transport, and each tick of the beat
+// clock triggers an instrument. The engine never imports Tone.js; pass the
+// namespace in.
 //
 //   await Tone.start();
 //   const disconnect = connectTone(hr, Tone);
@@ -11,7 +12,8 @@ const LOOK_AHEAD_S = 0.02;
 
 // rate: 'ibi' (fast, from beat intervals) or 'spectral' (stable)
 // schedule: 'predicted' (on the next beat, needs A12) or 'arrival' (when
-//   each beat is detected, beat_latency_ms late)
+//   each beat is detected, beat_latency_ms late); for clock=raw only. The
+//   other clocks play their ticks at tPlay (Track Delay included).
 export function connectTone(hr, Tone, {instrument, rate = 'ibi', schedule = 'predicted', note = 'C1'} = {}) {
   const context = Tone.getContext();
   context.lookAhead = LOOK_AHEAD_S;
@@ -30,23 +32,36 @@ export function connectTone(hr, Tone, {instrument, rate = 'ibi', schedule = 'pre
     Tone.getTransport().bpm.rampTo(bpm, RAMP_S);
   };
 
-  // Discrete: one note per pulse, at the predicted time of the next beat
+  // Discrete: one note per pulse. raw (v2): at the predicted time of the
+  // next beat, from each reliable beat
   const onBeat = ({detail: d}) => {
-    if (!d.reliable) return;
+    if (!d.reliable || hr.flags.clock !== 'raw') return;
     const now = Tone.now();
-    let at = schedule === 'predicted' && d.tNextPredicted ? hr.toAudioTime(d.tNextPredicted) : now;
+    let at = schedule === 'predicted' && d.tNextPredicted ? hr.toAudioTime(d.tNextPredicted + hr.flags.trackDelayMs) : now;
     if (at < now) {
       hr.perf.count('beat_late_count');
       at = now;
     }
     synth.triggerAttackRelease(note, '16n', at);
   };
+  // Other clocks: every tick, committed ahead of its time. One already due
+  // is played now and counted
+  const onTick = ({detail: d}) => {
+    if (hr.flags.clock === 'raw') return;
+    const now = context.rawContext.currentTime;
+    const at = hr.toAudioTime(d.tPlay);
+    if (at < now) hr.perf.count('tick_late_count');
+    synth.triggerAttackRelease(note, '16n', Math.max(at, now));
+  };
 
   hr.perf.count('beat_late_count', 0);
+  hr.perf.count('tick_late_count', 0);
   hr.addEventListener('bpm', onBpm);
   hr.addEventListener('beat', onBeat);
+  hr.addEventListener('tick', onTick);
   return () => {
     hr.removeEventListener('bpm', onBpm);
     hr.removeEventListener('beat', onBeat);
+    hr.removeEventListener('tick', onTick);
   };
 }

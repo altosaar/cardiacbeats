@@ -1,11 +1,13 @@
 // Metrics panel: video with overlay, big numbers, metrics table, waveform,
-// spectrum, latency strip and event log. Plain DOM plus canvases.
+// spectrum, latency strip, beat clock (panel-clock.js) and event log. Plain
+// DOM plus canvases, all drawn in one requestAnimationFrame loop.
 //
 // Works with any engine that dispatches `bpm`, `beat` and `face` events,
 // returns a snapshot from metrics(), and exposes its Metrics store as
 // `perf` (the panel reports its own render_ms there).
 
 import {METRICS, checkBudgets} from './metrics.js';
+import {ClockZone} from './panel-clock.js';
 
 const TEXT_MS = 250;
 const STRIP_S = 60;
@@ -41,10 +43,22 @@ function budgetText(checks) {
     `${stat === 'value' ? '' : stat + ' '}${op === 'in' ? `${limit[0]}–${limit[1]}` : `${op === '<=' ? '≤' : '≥'} ${limit}`}`).join(' ');
 }
 
+// Canvas CSS sizes from a ResizeObserver: reading clientWidth in the
+// animation frame after a text update forces a layout of the whole panel
+const sizes = new WeakMap();
+const resized = new ResizeObserver(entries => {
+  for (const e of entries) sizes.set(e.target, [e.contentRect.width, e.contentRect.height]);
+});
+
 // Resize a canvas to its CSS box at devicePixelRatio; returns its 2D context
-function fit(canvas) {
+export function fit(canvas) {
   const dpr = devicePixelRatio || 1;
-  const w = Math.round(canvas.clientWidth * dpr), h = Math.round(canvas.clientHeight * dpr);
+  let size = sizes.get(canvas);
+  if (!size) {
+    sizes.set(canvas, size = [canvas.clientWidth, canvas.clientHeight]);
+    resized.observe(canvas);
+  }
+  const w = Math.round(size[0] * dpr), h = Math.round(size[1] * dpr);
   if (canvas.width !== w || canvas.height !== h) {
     canvas.width = w;
     canvas.height = h;
@@ -56,7 +70,9 @@ function fit(canvas) {
 }
 
 export class Panel {
-  constructor(container, engine, {video, budgets = {}, flags = {}, onStart, onSelfTest, legacyCanvas} = {}) {
+  // flags: shown in the header where they differ from `defaults`; truth:
+  // () => true beat times, for fixtures (hidden on a live camera)
+  constructor(container, engine, {video, budgets = {}, flags = {}, defaults = {}, truth, onStart, onSelfTest, legacyCanvas} = {}) {
     this.engine = engine;
     this.budgets = budgets;
     this.video = video;
@@ -71,7 +87,11 @@ export class Panel {
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => this.colors());
 
     // 1. Header
-    this.meta = el('span', {class: 'meta'}, Object.entries(flags).map(([k, v]) => `${k}=${v}`).join(' '));
+    this.flags = flags;
+    this.defaults = defaults;
+    this.hash = '';
+    this.meta = el('span', {class: 'meta'});
+    this.showFlags();
     this.startButton = el('button', {id: 'start'}, 'START');
     this.selfTestButton = el('button', {id: 'selftest'}, 'SELFTEST');
     this.startButton.onclick = () => onStart?.();
@@ -122,8 +142,12 @@ export class Panel {
     this.spectrum = el('canvas', {class: 'plot spectrum box'});
     this.stripCanvas = el('canvas', {class: 'plot strip box'});
     this.logEl = el('pre', {class: 'log box'});
+    // 9. Beat clock, between the latency strip and the log
+    this.clockZone = engine.clock && new ClockZone(engine, {fit, truth, log: line => this.log(line),
+      onFlags: () => this.showFlags(engine.flags)});
     container.classList.add('panel');
-    container.append(head, videoBox, numbers, table, this.wave, this.spectrum, this.stripCanvas, this.logEl);
+    container.append(head, videoBox, numbers, table, this.wave, this.spectrum, this.stripCanvas,
+      ...(this.clockZone ? [this.clockZone.box] : []), this.logEl);
 
     engine.addEventListener('bpm', e => { this.lastBpm = e.detail; this.dirty = true; });
     engine.addEventListener('beat', e => this.onBeat(e.detail));
@@ -144,6 +168,18 @@ export class Panel {
     this.fg = s.getPropertyValue('--fg').trim() || '#000';
     this.bg = s.getPropertyValue('--bg').trim() || '#fff';
     this.dirty = true;
+  }
+
+  // Header: flags that differ from the defaults, then the commit
+  showFlags(flags = this.flags) {
+    this.flags = flags;
+    const shown = Object.entries(flags).filter(([k, v]) => v !== this.defaults[k]);
+    setText(this.meta, [...shown.map(([k, v]) => `${k === 'trackDelayMs' ? 'trackdelay' : k}=${v}`), this.hash].join(' ').trim());
+  }
+
+  setHash(hash) {
+    this.hash = hash;
+    this.showFlags();
   }
 
   log(line) {
@@ -226,11 +262,19 @@ export class Panel {
       this.strip[i].push([now, s ? s[stat] : null]);
       while (this.strip[i][0][0] < now - STRIP_S * 1000) this.strip[i].shift();
     });
-    this.drawStrip(now);
+    this.stripDirty = true;
+    this.clockZone?.updateText(snap);
     this.engine.perf?.add('render_ms', performance.now() - t);
   }
 
+  // Canvases are drawn here, in the animation frame: drawing one from the
+  // text timer costs about 1 ms more in Chrome (measured on the strip)
   draw() {
+    this.clockZone?.draw(this.fg);
+    if (this.stripDirty) {
+      this.stripDirty = false;
+      this.drawStrip(performance.now());
+    }
     if (!this.dirty) return;
     this.dirty = false;
     this.drawOverlay();

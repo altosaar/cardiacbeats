@@ -1,9 +1,11 @@
-// cardiacbeats engine: webcam video in, `bpm`, `beat`, `face` events out.
+// cardiacbeats engine: webcam video in, `bpm`, `beat`, `face` and `tick`
+// events out.
 //
 // Per camera frame (requestVideoFrameCallback) the main thread reads the
 // forehead ROI and pushes one sample; face detection runs in a worker at
-// about 6 Hz; the DSP estimates on every frame. Zero dependencies; the
-// panel and Tone.js adapter are separate modules.
+// about 6 Hz; the DSP estimates on every frame, and the beat clock turns
+// beats and rates into a `tick` stream that keeps going through dropouts.
+// Zero dependencies; the panel and Tone.js adapter are separate modules.
 //
 //   const hr = new HeartRateEngine({video});
 //   hr.addEventListener('bpm', e => ...);
@@ -13,6 +15,8 @@ import {Metrics, observeLongTasks, sampleMemory, downloadKb} from './metrics.js'
 import {frameClock, RoiSampler} from './capture.js';
 import {estimate, latestPulse} from './dsp.js';
 import {BeatDetector} from './beats.js';
+import {createBeatClock} from './beatclock.js';
+import {TickStats} from './tickstats.js';
 import {detectScaled, warmUp} from './detectors/scale.js';
 
 const DETECT_INTERVAL_MS = 150;
@@ -24,8 +28,10 @@ const HOUSEKEEPING_MS = 1000;
 const MIN_BEAT_GAP_MS = 250;
 const PREDICTION_ERRORS = 30;
 const AUDIO_CLOCK_MS = 1000;
+const UNRELIABLE_BEAT_SD_MS = 80;
 
-export const DEFAULT_FLAGS = {detector: 'auto', worker: true, method: 'green', compat: false};
+export const DEFAULT_FLAGS = {detector: 'auto', worker: true, method: 'green', compat: false,
+  clock: 'raw', trackDelayMs: 0, unreliable: false};
 
 // Face detector in a module worker, or on the main thread (worker: false).
 // detect(bitmap, captureTime) resolves to {face, captureTime, scale,
@@ -122,8 +128,11 @@ function moved([a], [b]) {
 export class HeartRateEngine extends EventTarget {
   // video: the <video> element to play the camera in. Flags: detector
   // ('auto' | 'blaze' | 'haar'), worker, method ('green' | 'pos' | 'chrom'),
-  // compat (v0.1.0-equivalent estimator). panel: true (after the video) or
-  // an element to show the metrics panel in; loaded only when asked for.
+  // compat (v0.1.0-equivalent estimator), clock ('raw' | 'hold' | 'ema' |
+  // 'kalman'), trackDelayMs (added to every tick's tPlay), unreliable (the
+  // clock also fuses unreliable beats, at 80 ms sd). panel: true (after the
+  // video) or an element to show the metrics panel in; loaded only when
+  // asked for.
   // keepAll: whole-run percentiles.
   constructor({video, windowS = 6, panel = false, keepAll = false, ...flags} = {}) {
     super();
@@ -134,6 +143,10 @@ export class HeartRateEngine extends EventTarget {
     this.sampler = new RoiSampler();
     this.beats = new BeatDetector();
     this.predictionErrors = [];
+    this.clock = createBeatClock({mode: this.flags.clock, trackDelayMs: this.flags.trackDelayMs,
+      unreliableSdMs: this.flags.unreliable ? UNRELIABLE_BEAT_SD_MS : 0});
+    this.tickStats = new TickStats(this.perf);
+    this.clockMs = 0;
     this.running = false;
     this.clear();
     // Load the detector now so the face is found soon after the camera starts
@@ -206,13 +219,18 @@ export class HeartRateEngine extends EventTarget {
     this.stream?.getTracks().forEach(t => t.stop());
     this.video.srcObject = null;
     this.clear();
+    this.clock.reset();
   }
 
   // Hot-swap stages; the signal buffer is kept
-  async setFlags(flags) {
+  async setFlags(flags, {log = true} = {}) {
     const old = this.flags;
     this.flags = {...old, ...flags};
-    this.log(`flags ${Object.entries(flags).map(([k, v]) => `${k}=${v}`).join(' ')}`);
+    if (log) this.log(`flags ${Object.entries(flags).map(([k, v]) => `${k}=${v}`).join(' ')}`);
+    // The clock keeps its phase and rate across a change of mode
+    if (this.flags.clock !== old.clock) this.clock.setMode(this.flags.clock);
+    if (this.flags.trackDelayMs !== old.trackDelayMs) this.clock.setTrackDelay(this.flags.trackDelayMs);
+    this.clock.options.unreliableSdMs = this.flags.unreliable ? UNRELIABLE_BEAT_SD_MS : 0;
     if (this.flags.detector !== old.detector || this.flags.worker !== old.worker) {
       const next = startAnyDetector(this.flags.detector, this.flags.worker, m => this.log(m));
       const previous = this.detector;
@@ -242,14 +260,14 @@ export class HeartRateEngine extends EventTarget {
     const fixture = await syntheticFace({variant: 'strong'});
     const probe = new HeartRateEngine({...this.flags});
     const events = [];
-    for (const type of ['bpm', 'beat', 'face']) probe.addEventListener(type, e => events.push({type, detail: e.detail}));
+    for (const type of ['bpm', 'beat', 'face', 'tick']) probe.addEventListener(type, e => events.push({type, detail: e.detail}));
     try {
       await probe.start(fixture.stream);
       await new Promise(resolve => setTimeout(resolve, seconds * 1000));
       const truth = fixture.truth;
       const metrics = probe.metrics();
       results.push(...assessTier2({
-        variant: 'strong', events, windowS: this.windowMs / 1000, snapshot: metrics, budgets,
+        variant: 'strong', events, windowS: this.windowMs / 1000, snapshot: metrics, budgets, clock: this.flags.clock,
         truth: {bpm: truth.bpm, skinPolygon: truth.skinPolygon, motionPx: truth.motionPx,
           t0: truth.frameTime(0), appearsAt: truth.appearsAt(), beats: truth.beatTimes()},
       }).map(r => ({...r, name: `tier 2 ${r.name}`})));
@@ -322,10 +340,31 @@ export class HeartRateEngine extends EventTarget {
     });
   }
 
-  // Main-thread time spent on one frame, over the callback and its continuation
+  // Main-thread time spent on one frame, over the callback and its
+  // continuation. Every frame ends here, face or not, so the clock keeps
+  // ticking through a dropout.
   frameDone(ms) {
+    const start = performance.now();
+    const {ticks, updates} = this.clock.advance(start);
+    this.perf.add('clock_ms', this.clockMs + performance.now() - start);
+    this.clockMs = 0;
+    for (const k of ticks) {
+      this.tickStats.onTick(k, start);
+      this.dispatchEvent(new CustomEvent('tick', {detail: k}));
+    }
+    for (const u of updates) this.dispatchEvent(new CustomEvent('clock', {detail: u}));
+    this.tickStats.onFrame(performance.now(), this.reliable, this.clock.state());
+    ms += performance.now() - start;
     this.perf.add('frame_task_ms', ms);
     if (!this.nativeLongTasks && ms > LONG_TASK_MS) this.perf.count('long_tasks_per_min');
+  }
+
+  // Feed the clock one engine event (it decides what to use); clock_ms
+  // counts this and advance(), not the listeners
+  feedClock(kind, detail) {
+    const start = performance.now();
+    kind === 'beat' ? this.clock.onBeat(detail) : this.clock.onRate(detail);
+    this.clockMs += performance.now() - start;
   }
 
   // Send this frame to the detector if it is idle and the last send was
@@ -399,10 +438,13 @@ export class HeartRateEngine extends EventTarget {
       const e = this.predictionErrors, mean = e.reduce((a, b) => a + b, 0) / e.length;
       if (e.length >= 3) m.set('beat_pred_err_ms', Math.sqrt(e.reduce((a, b) => a + (b - mean) ** 2, 0) / e.length));
     }
-    this.dispatchEvent(new CustomEvent('beat', {detail: {
+    const detail = {
       tPeak: beat.tPeak, tEmit: now, ibiMs: beat.ibiMs, bpmInstant: beat.bpmInstant,
       confidence: beat.confidence, tNextPredicted: beat.tNextPredicted, reliable: this.reliable,
-    }}));
+    };
+    this.dispatchEvent(new CustomEvent('beat', {detail}));
+    this.feedClock('beat', detail);
+    if (this.reliable) this.tickStats.onPeak(beat.tPeak);
   }
 
   estimate() {
@@ -424,10 +466,12 @@ export class HeartRateEngine extends EventTarget {
     this.reliable = out.snrDb >= SNR_RELIABLE_DB;
     if (this.reliable) this.beats.setRate(out.bpm);
     // The waveform is the beat detector's band-passed pulse, so beat ticks line up
-    this.dispatchEvent(new CustomEvent('bpm', {detail: {
+    const detail = {
       bpm: out.bpm, bpmIbi: this.beats.bpmIbi, snrDb: out.snrDb, reliable: this.reliable,
       tCapture: this.t[n - 1], tEmit: end, windowS: out.windowS,
       wave: {t0: this.t[0], t1: this.t[n - 1], y: Float64Array.from(this.wave)}, spectrum: out.spectrum,
-    }}));
+    };
+    this.dispatchEvent(new CustomEvent('bpm', {detail}));
+    this.feedClock('rate', detail);
   }
 }
