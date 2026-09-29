@@ -25,6 +25,11 @@ function el(tag, attrs = {}, ...children) {
   return e;
 }
 
+// Change the DOM only when the text differs
+function setText(node, text) {
+  if (node.textContent !== text) node.textContent = text;
+}
+
 function fmt(v) {
   if (v === undefined || v === null || Number.isNaN(v)) return '';
   const a = Math.abs(v);
@@ -185,33 +190,34 @@ export class Panel {
     const failing = new Set(checkBudgets(snap, this.budgets).filter(r => !r.pass).map(r => `${r.metric}.${r.stat}`));
     for (const [name, {tr, cells}] of this.rows) {
       const s = snap[name];
-      tr.hidden = !s;
+      if (tr.hidden !== !s) tr.hidden = !s;
       if (!s) continue;
       const gauge = 'value' in s;
-      cells.p50.textContent = gauge ? '' : fmt(s.p50);
-      cells.p95.textContent = gauge ? fmt(s.value) : fmt(s.p95);
-      cells.max.textContent = gauge ? '' : fmt(s.max);
+      setText(cells.p50, gauge ? '' : fmt(s.p50));
+      setText(cells.p95, gauge ? fmt(s.value) : fmt(s.p95));
+      setText(cells.max, gauge ? '' : fmt(s.max));
       cells.p95.classList.toggle('over', failing.has(`${name}.p95`) || failing.has(`${name}.value`));
       cells.max.classList.toggle('over', failing.has(`${name}.max`));
       const [stat, [op, limit]] = Object.entries(this.budgets[name] || {})[0] || [null, []];
       const v = s[stat];
       const ratio = op === '<=' ? v / limit : op === '>=' ? limit / v : op === 'in' ? (v < limit[0] || v > limit[1] ? 1.01 : 0.5) : 0;
-      cells.bar.style.width = `${Math.min(100, Math.max(0, 100 * (ratio || 0)))}%`;
+      const width = `${Math.round(Math.min(100, Math.max(0, 100 * (ratio || 0))))}%`;
+      if (cells.bar.style.width !== width) cells.bar.style.width = width;
       tr.classList.toggle('over', ratio > 1);
     }
 
     const b = this.lastBpm;
     const noFace = !this.face || failing.has('face_age_ms.p95');
     const reliable = b && b.reliable !== false;
-    this.big.bpm.value.textContent = b ? b.bpm.toFixed(1) : '—';
-    this.big.bpm.note.textContent = noFace ? 'NO FACE' : !reliable ? 'UNRELIABLE' : snap.bpm_resolution ? `± ${fmt(snap.bpm_resolution.value / 2)}` : '';
-    this.big.ibi.value.textContent = b?.bpmIbi ? b.bpmIbi.toFixed(1) : '—';
-    this.big.ibi.note.textContent = 'FROM BEATS';
-    this.big.snr.value.textContent = b?.snrDb != null ? b.snrDb.toFixed(1) : '—';
-    this.big.snr.note.textContent = b?.snrDb != null && b.snrDb < SNR_RELIABLE_DB ? 'UNRELIABLE' : `≥ ${SNR_RELIABLE_DB}`;
+    setText(this.big.bpm.value, b ? b.bpm.toFixed(1) : '—');
+    setText(this.big.bpm.note, noFace ? 'NO FACE' : !reliable ? 'UNRELIABLE' : snap.bpm_resolution ? `± ${fmt(snap.bpm_resolution.value / 2)}` : '');
+    setText(this.big.ibi.value, b?.bpmIbi ? b.bpmIbi.toFixed(1) : '—');
+    setText(this.big.ibi.note, 'FROM BEATS');
+    setText(this.big.snr.value, b?.snrDb != null ? b.snrDb.toFixed(1) : '—');
+    setText(this.big.snr.note, b?.snrDb != null && b.snrDb < SNR_RELIABLE_DB ? 'UNRELIABLE' : `≥ ${SNR_RELIABLE_DB}`);
     const lat = snap.beat_latency_ms;
-    this.big.latency.value.textContent = lat ? fmt(lat.p95) : '—';
-    this.big.latency.note.textContent = `P95 ${budgetText(this.budgets.beat_latency_ms).replace('p95 ', '')}`;
+    setText(this.big.latency.value, lat ? fmt(lat.p95) : '—');
+    setText(this.big.latency.note, `P95 ${budgetText(this.budgets.beat_latency_ms).replace('p95 ', '')}`);
     this.big.latency.box.classList.toggle('over', failing.has('beat_latency_ms.p95'));
 
     const now = performance.now();

@@ -5,6 +5,8 @@
 //   const disconnect = connectTone(hr, Tone);
 
 const RAMP_S = 0.5;
+const RAMP_EVERY_MS = 1000;
+const MIN_CHANGE_BPM = 0.5;
 const LOOK_AHEAD_S = 0.02;
 
 // rate: 'ibi' (fast, from beat intervals) or 'spectral' (stable)
@@ -16,10 +18,15 @@ export function connectTone(hr, Tone, {instrument, rate = 'ibi', schedule = 'pre
   hr.setAudioContext(context.rawContext);
   const synth = instrument ?? new Tone.MembraneSynth().toDestination();
 
-  // Continuous: ramp the transport (or any Param) to the heart rate
+  // Continuous: ramp the transport (or any Param) to the heart rate. At
+  // most once a second and only on a real change: the transport keeps every
+  // automation event to count ticks, so 30 ramps a second grow the heap
+  let lastRamp = -Infinity, lastBpm = 0;
   const onBpm = ({detail: d}) => {
     if (!d.reliable) return;
     const bpm = rate === 'ibi' && d.bpmIbi ? d.bpmIbi : d.bpm;
+    if (d.tEmit - lastRamp < RAMP_EVERY_MS || Math.abs(bpm - lastBpm) < MIN_CHANGE_BPM) return;
+    [lastRamp, lastBpm] = [d.tEmit, bpm];
     Tone.getTransport().bpm.rampTo(bpm, RAMP_S);
   };
 

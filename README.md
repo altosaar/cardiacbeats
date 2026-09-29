@@ -24,7 +24,7 @@ URL flags, for A/B comparisons while watching the latency strip:
 | Flag | Values | Default |
 | --- | --- | --- |
 | `detector` | `auto` (BlazeFace, else Haar), `blaze`, `haar` | `auto` |
-| `worker` | `0` runs the detector on the main thread | `1` |
+| `worker` | `0` runs the detector on the main thread (Haar only: MediaPipe's loader needs a worker, so `auto` falls back) | `1` |
 | `method` | `green`, `pos`, `chrom` (A11, pending real recordings) | `green` |
 | `compat` | `1` runs the v0.1.0 estimator (one-bin resolution) | off |
 | `selftest` | `1` runs the self-test on load | off |

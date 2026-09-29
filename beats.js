@@ -136,7 +136,7 @@ export class BeatDetector {
 
   accept(tPeak, height) {
     const prev = this.beats.at(-1);
-    const predicted = this.predict();
+    const grid = this.grid();
     this.beats.push(tPeak);
     if (this.beats.length > PREDICT_BEATS) this.beats.shift();
     let ibiMs = null;
@@ -154,20 +154,30 @@ export class BeatDetector {
       tPeak, ibiMs,
       bpmInstant: ibiMs ? 60000 / ibiMs : null,
       confidence: Math.min(1, height) * regular,
-      tPredicted: predicted,
-      tNextPredicted: this.predict(),
+      // The grid point this beat was predicted at, and the next one
+      tPredicted: grid ? grid.next + grid.period * Math.round((tPeak - grid.next) / grid.period) : null,
+      tNextPredicted: this.grid()?.next ?? null,
     };
   }
 
-  // Next beat from a least-squares line through the last five beat times
-  predict() {
+  // The beat grid: a least-squares line through the last five beat times,
+  // each numbered by the periods elapsed since the newest (at the spectral
+  // rate, else the median interval), so a missed beat leaves a gap in the
+  // numbering instead of bending the line. Returns {next, period} or null.
+  grid() {
     const n = this.beats.length;
     if (n < 3) return null;
+    const last = this.beats[n - 1];
+    const sorted = [...this.ibis].sort((a, b) => a - b);
+    const period = this.rateHz ? 1000 / this.rateHz : sorted.length ? sorted[sorted.length >> 1] : null;
+    const k = this.beats.map((t, i) => period ? Math.round((t - last) / period) : i - (n - 1));
     let sx = 0, sy = 0, sxx = 0, sxy = 0;
-    this.beats.forEach((t, k) => { sx += k; sy += t; sxx += k * k; sxy += k * t; });
-    const slope = (n * sxy - sx * sy) / (n * sxx - sx * sx);
+    this.beats.forEach((t, i) => { sx += k[i]; sy += t; sxx += k[i] * k[i]; sxy += k[i] * t; });
+    const denom = n * sxx - sx * sx;
+    if (!denom) return null;
+    const slope = (n * sxy - sx * sy) / denom;
     const intercept = (sy - slope * sx) / n;
-    return intercept + slope * n;
+    return {next: intercept + slope, period: slope};
   }
 }
 

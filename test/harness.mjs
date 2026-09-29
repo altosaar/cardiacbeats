@@ -5,7 +5,7 @@
 //   [--fixture strong|weak|motion|appears_at_5s|noface|camera|tier1|selftest] [--flags detector=blaze]
 //   [--seconds 60] [--warmup 10] [--budgets budgets/desktop.json|none]
 //   [--ref <git ref>] [--baseline results/baseline.json] [--write-baseline] [--headed]
-//   [--screenshot out.png]
+//   [--screenshot out.png] [--no-profile]
 //
 // Tier-2 fixtures replace getUserMedia with the synthetic face stream, so the
 // same run works in every browser and for every version of the page. The
@@ -36,11 +36,11 @@ const MACHINE = `${platform()}-${arch()} ${cpus()[0]?.model.trim()}`;
 function parseArgs() {
   const opts = {browser: 'chrome', fixture: 'strong', flags: '', seconds: 60, warmup: 10,
     budgets: 'budgets/desktop.json', ref: null, baseline: null, writeBaseline: false, headed: false, bpm: 72,
-    screenshot: null};
+    screenshot: null, noProfile: false};
   const argv = process.argv.slice(2);
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i].replace(/^--/, '').replace(/-(\w)/g, (_, c) => c.toUpperCase());
-    if (key === 'headed' || key === 'writeBaseline') opts[key] = true;
+    if (key === 'headed' || key === 'writeBaseline' || key === 'noProfile') opts[key] = true;
     else opts[key] = typeof opts[key] === 'number' ? Number(argv[++i]) : argv[++i];
   }
   return opts;
@@ -192,9 +192,9 @@ async function run(opts) {
       return {jsMb: js, wasmMb: wasm};
     };
     const heapBefore = await heap();
-    if (cdp) {
+    if (cdp && !opts.noProfile) {
       await cdp.send('Profiler.enable');
-      await cdp.send('Profiler.setSamplingInterval', {interval: 200});
+      await cdp.send('Profiler.setSamplingInterval', {interval: 1000});
       await cdp.send('Profiler.start');
     }
     const startup = await page.evaluate(() => {
@@ -203,11 +203,12 @@ async function run(opts) {
       return Object.fromEntries(['t_first_frame_s', 't_face_s', 't_first_bpm_s'].map(k => [k, s[k]]).filter(([, v]) => v));
     });
     await page.waitForTimeout(opts.seconds * 1000);
-    const cpu = cdp ? summarizeProfile((await cdp.send('Profiler.stop')).profile) : null;
+    // Metrics first: stopping the profiler and the forced GC below stall the page
+    const snapshotAtEnd = await page.evaluate(() => window.hr.metrics());
+    const cpu = cdp && !opts.noProfile ? summarizeProfile((await cdp.send('Profiler.stop')).profile) : null;
     const heapAfter = await heap();
     if (opts.screenshot) await page.screenshot({path: resolve(opts.screenshot), fullPage: true});
     const data = await page.evaluate(() => ({
-      snapshot: window.hr.metrics(),
       truth: window.__fixture && {
         bpm: window.__fixture.truth.bpm,
         skinPolygon: window.__fixture.truth.skinPolygon,
@@ -221,7 +222,7 @@ async function run(opts) {
       now: performance.now(),
     }));
     data.events = events;
-    const snapshot = {...data.snapshot, ...startup};
+    const snapshot = {...snapshotAtEnd, ...startup};
     // Cold start from navigation (performance.now() origin), comparable
     // across engines that start their clocks at different points
     const first = type => data.events.find(e => e.type === type && (type !== 'face' || e.detail.found))?.detail;
@@ -239,8 +240,10 @@ async function run(opts) {
     const growth = (a, b) => a === null || b === null ? null : (b - a) / opts.seconds * 600;
     const heapResult = {before: heapBefore, after: heapAfter,
       jsGrowthMbPer10Min: growth(heapBefore.jsMb, heapAfter.jsMb), wasmGrowthMbPer10Min: growth(heapBefore.wasmMb, heapAfter.wasmMb)};
+    // Start-up (JIT code, caches) dominates short runs, so the budget is
+    // only asserted over at least 5 minutes; shorter runs just report it
     for (const [name, g] of [['js', heapResult.jsGrowthMbPer10Min], ['wasm', heapResult.wasmGrowthMbPer10Min]]) {
-      if (g !== null && opts.budgets !== 'none') assertions.push({name: `${name} heap growth ≤ 1 MB / 10 min`, pass: g <= 1, value: +g.toFixed(2)});
+      if (g !== null && opts.budgets !== 'none' && opts.seconds >= 300) assertions.push({name: `${name} heap growth ≤ 1 MB / 10 min`, pass: g <= 1, value: +g.toFixed(2)});
     }
     if (opts.baseline) {
       let base = JSON.parse(await readFile(resolve(REPO, opts.baseline), 'utf8'))[opts.browser] || {};
@@ -295,7 +298,8 @@ const result = await run(opts);
 print(result);
 const slug = (opts.flags || 'default').replace(/[^\w=.-]+/g, '_');
 await mkdir(join(REPO, 'results'), {recursive: true});
-const out = join(REPO, 'results', `${result.date.slice(0, 10)}-${opts.browser}-${opts.fixture}-${slug}${opts.ref ? '-' + opts.ref.replace(/\W+/g, '_') : ''}.json`);
+const duration = ['strong', 'camera'].includes(opts.fixture) && opts.seconds !== 60 ? `-${opts.seconds}s` : '';
+const out = join(REPO, 'results', `${result.date.slice(0, 10)}-${opts.browser}-${opts.fixture}-${slug}${opts.ref ? '-' + opts.ref.replace(/\W+/g, '_') : ''}${duration}.json`);
 await writeFile(out, JSON.stringify(result, null, 2) + '\n');
 console.log(`wrote ${out}`);
 if (opts.writeBaseline) {
