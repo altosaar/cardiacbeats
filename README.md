@@ -22,6 +22,11 @@ needed). Any static server works too, but without the cross-origin
 isolation headers `performance.now()` is coarser and the header says so.
 `localhost` counts as a secure context, so the camera works over plain HTTP.
 
+Deployed at <https://cardiacbeats.pages.dev/> (Cloudflare Pages).
+`npm run deploy` uploads the committed files of `HEAD` (`git archive`,
+without `results/`), and `_headers` sets the same isolation headers as the
+local server. It needs `npx wrangler login` once.
+
 URL flags, for A/B comparisons while watching the latency strip:
 
 | Flag | Values | Default |

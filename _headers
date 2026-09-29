@@ -1,0 +1,6 @@
+# Cloudflare Pages: cross-origin isolation, as test/serve.mjs does locally,
+# so performance.now() keeps microsecond precision
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+  Cross-Origin-Resource-Policy: same-origin

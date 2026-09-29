@@ -6,7 +6,8 @@
   "scripts": {
     "serve": "node test/serve.mjs",
     "test": "node test/tier1.mjs",
-    "harness": "node test/harness.mjs"
+    "harness": "node test/harness.mjs",
+    "deploy": "rm -rf .deploy && mkdir .deploy && git archive HEAD | tar -x -C .deploy && npx wrangler pages deploy .deploy --project-name cardiacbeats --branch main --commit-hash $(git rev-parse HEAD) --commit-message \"$(git log -1 --format=%s)\""
   },
   "devDependencies": {
     "playwright": "^1.63.0"
