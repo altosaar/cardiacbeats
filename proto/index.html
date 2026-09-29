@@ -33,7 +33,7 @@
     class SimEngine extends EventTarget {
       constructor(flags) {
         super();
-        this.flags = {clock: 'kalman', trackDelayMs: 0, unreliable: false, ...flags};
+        this.flags = {clock: 'kalman', trackDelayMs: 0, unreliable: true, ...flags};
         this.clock = createBeatClock({mode: this.flags.clock, trackDelayMs: this.flags.trackDelayMs,
           unreliableSdMs: this.flags.unreliable ? 80 : 0});
         this.perf = new Metrics();

@@ -7,7 +7,8 @@ import {CLOCKS, replayClock, reliableSpans, scoreClock, checkClock} from './cloc
 
 export const SIGNAL_FIXTURES = ['changing_rate', 'irregular_ibi', 'noise_only', 'sine_055', 'sine_072', 'sine_100', 'sine_150',
   'dropout_50', 'dropout_burst', 'step_72_96_dropout'];
-// Traces the beat clocks are asserted on (A13)
+// Traces the beat clocks are asserted on (A13), with the clock module's
+// defaults: unreliable beats ignored (the page fuses them unless ?unreliable=0)
 const CLOCK_FIXTURES = ['irregular_ibi', 'dropout_50', 'dropout_burst', 'step_72_96_dropout'];
 // Capture to frame callback: the clock advances this long after each sample
 const FRAME_LAG_MS = 40;

@@ -32,7 +32,7 @@ URL flags, for A/B comparisons while watching the latency strip:
 | `selftest` | `1` runs the self-test on load | off |
 | `clock` | `raw` (reliable peaks as measured, v2), `hold`, `ema`, `kalman` (v2.1 beat clock) | `raw` |
 | `trackdelay` | Track Delay in ms, −300 to +300, negative is early; else the last value set on this browser | `0` |
-| `unreliable` | `1`: the clock also uses unreliable beats, at 80 ms sd | off |
+| `unreliable` | `0`: the clock ignores unreliable beats (by default it uses them, at 80 ms sd) | on |
 | `record` | `1` keeps whole-run percentiles (the harness sets it) | off |
 
 ## Using the engine

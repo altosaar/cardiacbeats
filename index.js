@@ -3,7 +3,7 @@
 // URL flags: detector=auto|blaze|haar, worker=0 (detect on the main
 // thread), method=green|pos|chrom, compat=1 (v0.1.0 estimator),
 // clock=raw|hold|ema|kalman, trackdelay=<ms> (else the last value set on
-// this browser), unreliable=1 (the clock also uses unreliable beats),
+// this browser), unreliable=0 (the clock ignores unreliable beats),
 // selftest=1 (run the self-test on load), record=1 (whole-run percentiles).
 
 import {HeartRateEngine, DEFAULT_FLAGS} from './cardiacbeats.js';
@@ -23,7 +23,7 @@ const flags = {
   compat: params.get('compat') === '1',
   clock: params.get('clock') || DEFAULT_FLAGS.clock,
   trackDelayMs: Number.isFinite(delay) ? Math.max(TRACK_DELAY_RANGE[0], Math.min(TRACK_DELAY_RANGE[1], Math.round(delay))) : 0,
-  unreliable: params.get('unreliable') === '1',
+  unreliable: params.get('unreliable') !== '0',
 };
 const budgets = await (await fetch(matchMedia('(pointer: coarse)').matches ? 'budgets/phone.json' : 'budgets/desktop.json')).json();
 const video = document.getElementById('webcam');

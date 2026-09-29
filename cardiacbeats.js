@@ -31,7 +31,7 @@ const AUDIO_CLOCK_MS = 1000;
 const UNRELIABLE_BEAT_SD_MS = 80;
 
 export const DEFAULT_FLAGS = {detector: 'auto', worker: true, method: 'green', compat: false,
-  clock: 'raw', trackDelayMs: 0, unreliable: false};
+  clock: 'raw', trackDelayMs: 0, unreliable: true};
 
 // Face detector in a module worker, or on the main thread (worker: false).
 // detect(bitmap, captureTime) resolves to {face, captureTime, scale,
