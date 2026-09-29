@@ -118,18 +118,18 @@ export function createBeatClock(options = {}) {
     ];
   }
 
-  // One Kalman update with H = [h0, h1], innovation y and noise R.
-  // Returns false when the measurement is gated out (`kind` picks the counter).
+  // One Kalman update with H = [h0, h1], innovation y and noise R. Returns
+  // false when the measurement is gated out; kind 'force' (beats, gated by
+  // the caller) skips the gate.
   function kalmanUpdate(h0, h1, y, R, kind) {
     const [a, b, c, d] = P;
     const ph0 = a * h0 + b * h1;
     const ph1 = c * h0 + d * h1;
     const S = h0 * ph0 + h1 * ph1 + R;
-    if (y * y / S > opt.gateSigma * opt.gateSigma) {
-      const rej = kind === 'beat' ? ++rejBeat : ++rejRate;
-      if (rej <= opt.maxRejects) return false;
+    if (kind !== 'force') {
+      if (y * y / S > opt.gateSigma * opt.gateSigma && ++rejRate <= opt.maxRejects) return false;
+      rejRate = 0;
     }
-    if (kind === 'beat') rejBeat = 0; else rejRate = 0;
     const k0 = ph0 / S;
     const k1 = ph1 / S;
     phi += k0 * y;
@@ -176,7 +176,24 @@ export function createBeatClock(options = {}) {
     const y = Math.round(phiAt) - phiAt;         // innovation in beats, [−0.5, 0.5]
     let ok;
     if (mode === 'kalman') {
-      ok = kalmanUpdate(1, -dt, y, ((sdMs / 1000) * f) ** 2, 'beat');
+      // The IBI measures the rate directly (sd √2·σt/IBI²); without it a
+      // rate step aliases the phase innovation and the rate walks off. Rate
+      // first, so the phase innovation is taken at the corrected rate.
+      const fm = 1000 / b.ibiMs;
+      const Rf = (fm * fm * Math.SQRT2 * sdMs / 1000) ** 2;
+      const Sf = P[3] + Rf;
+      const rateOut = ibiOk && (fm - f) ** 2 / Sf > opt.gateSigma ** 2;
+      const phaseOut = y * y / (P[0] + ((sdMs / 1000) * f) ** 2) > opt.gateSigma ** 2;
+      if ((rateOut || phaseOut) && ++rejBeat <= opt.maxRejects) ok = false;
+      else {
+        // Three rejections in a row: the model is wrong, so restart it
+        // from this beat rather than fold in an aliased innovation
+        if (rejBeat > opt.maxRejects) init(ibiOk ? fm : f, ibiOk ? Math.sqrt(Rf) : opt.initBpmSd / 60);
+        rejBeat = 0;
+        if (ibiOk) kalmanUpdate(0, 1, fm - f, Rf, 'force');
+        const phiAt2 = phi - f * dt;
+        ok = kalmanUpdate(1, -dt, Math.round(phiAt2) - phiAt2, ((sdMs / 1000) * f) ** 2, 'force');
+      }
     } else {
       // Fixed gains. The rate comes from the IBI, the phase from the peak time.
       // The phase is only gated while it is fresh; a stale or unknown phase snaps.
