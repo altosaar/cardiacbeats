@@ -1,3 +1,2 @@
 # Left out of `git archive`, and so of the deployed site (npm run deploy)
-results export-ignore
 .github export-ignore

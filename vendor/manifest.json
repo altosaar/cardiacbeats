@@ -1,9 +1,4 @@
 {
-  "opencv.js@3.4.20/opencv.js": {
-    "source": "https://docs.opencv.org/3.4.20/opencv.js",
-    "license": "Apache-2.0",
-    "integrity": "sha384-1rZMCVw5pOKs9Rx3Xla/6PPsPp2UDTAuSRyjHscSdU+VdQRHVCE49TGLrnCWM8eU"
-  },
   "tasks-vision@1.0.1/vision_bundle.mjs": {
     "source": "https://registry.npmjs.org/@mediapipe/tasks-vision/-/tasks-vision-1.0.1.tgz (package/vision_bundle.mjs)",
     "license": "Apache-2.0",
@@ -19,11 +14,6 @@
     "license": "Apache-2.0",
     "integrity": "sha384-Fn1hBn6FOtpafalK9l5WJI3Hez1YVYj/bQ2omTHokRmFC7JZvp5Fk93+BKxm0cfo"
   },
-  "blaze_face_short_range@1/blaze_face_short_range.tflite": {
-    "source": "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite",
-    "license": "Apache-2.0",
-    "integrity": "sha384-DK7LKyczaWlQp0NJO4TTv5wARoWlAWz57/exd62cy3KJJNpayeiX3cT7q3iANQSy"
-  },
   "tone@15.1.22/Tone.js": {
     "source": "https://registry.npmjs.org/tone/-/tone-15.1.22.tgz (package/build/Tone.js)",
     "license": "MIT",
@@ -38,5 +28,15 @@
     "source": "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
     "license": "Apache-2.0",
     "integrity": "sha384-tYQh+yJE8llY+zO4RviZmWaSKs5W9tsB0ix5rjQVpF5/CLTqmwtP7bYtkUi2w65P"
+  },
+  "onnxruntime-web@1.30.0/ort-wasm-simd-threaded.wasm": {
+    "source": "https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.30.0.tgz (package/dist/ort-wasm-simd-threaded.wasm)",
+    "license": "MIT",
+    "integrity": "sha384-vjBJ1z7qrhkTyYsNqKeF6c7N+nOJSU94czEo+tvZcu8G75JparGq9kB+kTnEUNVM"
+  },
+  "onnxruntime-web@1.30.0/ort.wasm.bundle.min.mjs": {
+    "source": "https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.30.0.tgz (package/dist/ort.wasm.bundle.min.mjs)",
+    "license": "MIT",
+    "integrity": "sha384-PLWz+nHEVHpjwBsO0YVdvQj6n5814Iv8E3b8FG0Rp/uIAtjFMCKOpP66iPzedrIG"
   }
 }

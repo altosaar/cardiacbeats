@@ -3,14 +3,37 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
   <title>cardiacbeats</title>
   <link rel="icon" href="data:,">
-  <link rel="stylesheet" href="panel.css">
+  <link rel="stylesheet" href="style.css">
   <script src="vendor/tone@15.1.22/Tone.js" integrity="sha384-NWoslxaf/3dYwQk+uGziDYJFdsjBpVlU1WpFRexuDFcIk/5PJpCbpVXia2Uikeix" defer></script>
 </head>
 <body>
-  <main id="panel"></main>
-  <video id="webcam" playsinline muted></video>
-  <script type="module" src="index.js"></script>
+  <header>CARDIACBEATS: BEATFORMER + POS, ONE KICK PER PREDICTED BEAT, A HI-HAT PER BLINK, A JUMP WHEN THE MOUTH OPENS</header>
+  <main>
+    <div class="controls">
+      <button id="start">START</button>
+      <button id="tap" disabled>TAP ON EACH PULSE (SPACE)</button>
+      <button id="reset-taps" disabled>RESET TAPS</button>
+      <button id="save" disabled>SAVE SESSION</button>
+    </div>
+    <canvas id="strip"></canvas>
+    <section class="stage">
+      <div class="camera">
+        <video id="video" playsinline muted></video>
+        <canvas id="overlay"></canvas>
+      </div>
+      <div class="side">
+        <canvas id="crop" width="96" height="96" title="model input: 96×96 masked crop"></canvas>
+        <div id="beat" class="beat">BEAT</div>
+      </div>
+    </section>
+    <section class="details">
+      <dl id="readout"></dl>
+      <pre id="log"></pre>
+    </section>
+  </main>
+  <script type="module" src="src/main.js"></script>
 </body>
 </html>

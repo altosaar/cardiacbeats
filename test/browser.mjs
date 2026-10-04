@@ -1,0 +1,74 @@
+// End to end in Chrome: the page on the synthetic face (72 BPM) through the
+// fake camera. Needs test/fixtures/video/<variant>.y4m
+// (node test/make-y4m.mjs [--variant blink]); the blink variant also
+// checks the hi-hat's blinks.
+//
+// Usage: node test/browser.mjs [--seconds 30] [--variant strong|blink] [--headed] [--save session.json]
+
+import {access, writeFile} from 'node:fs/promises';
+import {join, dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {chromium} from 'playwright';
+import {serve} from './serve.mjs';
+
+const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
+const arg = (name, fallback) => {
+  const i = process.argv.indexOf(`--${name}`);
+  return i < 0 ? fallback : process.argv[i + 1];
+};
+const VARIANT = arg('variant', 'strong');
+const Y4M = join(ROOT, 'test', 'fixtures', 'video', `${VARIANT}.y4m`);
+const TRUE_BPM = 72;
+const seconds = Number(arg('seconds', 30));
+
+await access(Y4M).catch(() => { throw new Error(`${Y4M} missing: run node test/make-y4m.mjs --variant ${VARIANT}`); });
+const server = await serve(ROOT);
+const browser = await chromium.launch({
+  headless: !process.argv.includes('--headed'),
+  args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
+    `--use-file-for-fake-video-capture=${Y4M}`, '--autoplay-policy=no-user-gesture-required'],
+});
+const page = await browser.newPage();
+const errors = [];
+page.on('pageerror', e => errors.push(String(e)));
+// MediaPipe logs its XNNPACK delegate as an error
+page.on('console', m => { if (m.type() === 'error' && !m.text().includes('XNNPACK')) errors.push(m.text()); });
+await page.goto(`http://localhost:${server.address().port}/`);
+await page.click('#start');
+await page.waitForTimeout(seconds * 1000);
+
+const result = await page.evaluate(() => {
+  const {filter, fusion, perf, marks} = window.cardiacbeats;
+  const rows = Object.fromEntries([...document.querySelectorAll('#readout dt')].map(dt => [dt.textContent, dt.nextElementSibling.textContent]));
+  return {rows, log: document.getElementById('log').textContent, filter: filter.state(performance.now()),
+    fusion: fusion.stats(), perf, kicks: marks.kicks.length, isolated: crossOriginIsolated};
+});
+const save = arg('save', null);
+if (save) await writeFile(save, await page.evaluate(() => JSON.stringify(window.cardiacbeats.pipe.session({test: 'browser.mjs'}))));
+await browser.close();
+server.close();
+
+console.log(result.log);
+for (const [k, v] of Object.entries(result.rows)) console.log(`${k.padEnd(12)} ${v}`);
+const bf = Number(/([\d.]+) BPM/.exec(result.rows.BEATFORMER)?.[1]);
+const checks = [
+  ['no page errors', errors.length === 0, errors.join('; ')],
+  ['cross-origin isolated', result.isolated, ''],
+  ['BeatFormer HR within 3 BPM of 72', Math.abs(bf - TRUE_BPM) <= 3, `${bf}`],
+  ['the beat filter has a rate', result.filter.haveRate, JSON.stringify(result.filter)],
+  ['model under 1 s per window', result.perf.modelMs < 1000, `${result.perf.modelMs?.toFixed(0)} ms`],
+  ['kicks in the last 9 s', result.kicks >= 8, `${result.kicks}`],
+  ['no kick played late', result.perf.late === 0, `${result.perf.late}`],
+];
+// A blink or wink every 3 s from 4 s into the 15 s loop
+const nBlinks = (result.rows.BLINKS?.match(/\d+/g) ?? []).map(Number).reduce((a, b) => a + b, 0);
+if (VARIANT === 'blink') checks.push(['blinks and winks heard', nBlinks >= Math.floor(seconds / 4), result.rows.BLINKS]);
+else checks.push(['no blinks on a face that does not blink', nBlinks === 0, result.rows.BLINKS]);
+// The synthetic face's mouth never moves
+checks.push(['no mouth openings', /\b0 OPENINGS/.test(result.rows.MOUTH ?? ''), result.rows.MOUTH]);
+let failed = 0;
+for (const [name, ok, detail] of checks) {
+  console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ` (${detail})` : ''}`);
+  if (!ok) failed++;
+}
+process.exit(failed ? 1 : 0);

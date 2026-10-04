@@ -1,5 +1,4 @@
-// Blink detector checks (A16), shared by tier 1 (the synthetic eye traces)
-// and tier 2 (painted blinks on the synthetic face). Pure.
+// Blink detector checks, for blinks.test.mjs (the synthetic eye traces). Pure.
 
 // events: blink events ({type, eyes, t, tEmit}); truth: [{eyes, t0,
 // tOpen}]; fps: the frame rate. A close is a hit if it is sent (tEmit, or

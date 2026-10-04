@@ -1,9 +1,10 @@
-// Export the strong synthetic face as test/fixtures/video/strong.y4m for
+// Export a synthetic face (strong, or blink: a blink or wink painted every
+// 3 s) as test/fixtures/video/<variant>.y4m for
 // Chrome's fake camera (--use-file-for-fake-video-capture), which covers
 // the real getUserMedia path. 15 s at 30 fps loops seamlessly: 18 whole
 // beats at 72 BPM and a 15 s drift period. About 200 MB; not committed.
 //
-// Usage: node test/make-y4m.mjs
+// Usage: node test/make-y4m.mjs [--variant strong|blink]
 
 import {open} from 'node:fs/promises';
 import {join, dirname} from 'node:path';
@@ -12,18 +13,19 @@ import {chromium} from 'playwright';
 import {serve} from './serve.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const OUT = join(ROOT, 'test', 'fixtures', 'video', 'strong.y4m');
+const i = process.argv.indexOf('--variant'), VARIANT = i < 0 ? 'strong' : process.argv[i + 1];
+const OUT = join(ROOT, 'test', 'fixtures', 'video', `${VARIANT}.y4m`);
 const FPS = 30, SECONDS = 15, W = 640, H = 480;
 
 const server = await serve(ROOT);
 const browser = await chromium.launch();
 const page = await browser.newPage();
-await page.goto(`http://localhost:${server.address().port}/budgets/desktop.json`);
-await page.evaluate(async ({fps, seconds}) => {
+await page.goto(`http://localhost:${server.address().port}/test/fixtures/video/README.md`);
+await page.evaluate(async ({fps, seconds, variant}) => {
   const {createFrames} = await import('/test/fixtures/synthetic-face.js');
-  window.frames_ = await createFrames({variant: 'strong', bpm: 72, fps, driftPeriodS: seconds});
+  window.frames_ = await createFrames({variant, bpm: 72, fps, driftPeriodS: seconds});
   window.ctx_ = window.frames_.canvas.getContext('2d', {willReadFrequently: true});
-}, {fps: FPS, seconds: SECONDS});
+}, {fps: FPS, seconds: SECONDS, variant: VARIANT});
 
 const file = await open(OUT, 'w');
 await file.write(`YUV4MPEG2 W${W} H${H} F${FPS}:1 Ip A1:1 C420jpeg\n`);
