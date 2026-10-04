@@ -9,8 +9,8 @@
 //   POS, every frame: beats from the streaming detector
 //     (beats.js), about 0.2 s after the pulse; noisier, but the freshest.
 //
-// BeatFormer defines the phase. On PURE its peaks lead POS's by about two
-// frames, so POS beats are shifted by their median offset from
+// BeatFormer defines the phase. On PURE its peaks lead POS's by 17–67 ms
+// depending on the trained model, so POS beats are shifted by their median offset from
 // BeatFormer's interior peaks. The sds are learned from the data:
 //   BeatFormer, last 3 s of the window: a peak there against the same beat
 //     re-timed deep inside a later window (4–9 s old), i.e. the error the
@@ -28,8 +28,9 @@
 import {peaks} from './signal.js';
 
 // SNR 0 dB: on 745 PURE windows (all 59 sessions, 10 s every 5 s), with
-// the agreement test, 81 % of windows pass and 99.2 % of those are within
-// 3 BPM of the PPG. Subjects 01–08 trained the model, so this is optimistic.
+// the agreement test, 81 % of windows pass and 99.0 % of those are within
+// 3 BPM of the PPG (99.2 % with the subjects-01–08 model). The model was
+// trained on all of them, so this is optimistic.
 export const GATE = {snrDb: 0, agreeBpm: 3, range: [55, 90]};
 const EDGE_MS = 500;           // left out at both ends of the window
 const YOUNG_MS = 3000;         // peaks this close to the window's end use the edge sd

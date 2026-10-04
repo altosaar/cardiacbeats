@@ -171,13 +171,20 @@ thresholds in `src/main.js`.
 ### Measured for this page (in the BeatFormer repo, on PURE)
 
 - Polarity and lag: on 60 windows (sessions 01–10, `-01`), BeatFormer and
-  POS correlate positively in all of them, and BeatFormer leads POS by about
-  2 frames. Both anti-correlate with the finger PPG: BeatFormer peaks about
-  1 frame after its trough, POS about 3.
+  POS correlate positively in 59 of them, and BeatFormer leads POS by about
+  half a frame (17 ms; the subjects-01–08 model led by 2 frames). Both
+  anti-correlate with the finger PPG: BeatFormer peaks about 1.5 frames
+  after its trough, POS about 2. The page learns the offset online, so a
+  retrained model needs no change as long as its sign matches POS's.
 - Quality gate (spec §4.8, open item 2): on 745 windows (all 59 sessions,
   10 s every 5 s), SNR ≥ 0 dB plus agreement within 3 BPM passes 81 % of
-  windows, and 99.2 % of those are within 3 BPM of the PPG. Subjects 01–08
-  trained the model, so this is optimistic.
+  windows, and 99.0 % of those are within 3 BPM of the PPG. The model was
+  trained on all of them, so this is optimistic.
+- Accuracy, 10 s windows within 3 BPM of the PPG: 84.8 % of the 745 (the
+  subjects-01–08 model: 85.2 %); on subjects 09–10, 70.8 % (73.4 % for the
+  subjects-01–08 model, for which they were held out). The larger training
+  set did not improve PURE accuracy, and no PURE session is held out from
+  it any more.
 
 ### Deviations from the spec
 
@@ -255,9 +262,10 @@ Tag `v0.1.0` is the original heartbeat-js baseline.
 GPL-3.0, inherited from heartbeat-js. See [LICENSE](LICENSE).
 
 `models/beatformer_means.onnx` is BeatFormer-SCL (code MIT, Comas et al.,
-arXiv 2507.14885) trained label-free on PURE subjects 01–08
-(`runs/scl_toolbox/checkpoints/last.pt`, exported by
-`scripts/export_onnx.py`). PURE is licensed for research only; check its
+arXiv 2507.14885) trained label-free on all 59 PURE sessions
+(`runs/scl_all/checkpoints/last.pt`, exported by `scripts/export_onnx.py`,
+BeatFormer commit 7c56a12). It replaced the model trained on subjects
+01–08 (`runs/scl_toolbox`). PURE is licensed for research only; check its
 terms before relying on the deployed copy.
 
 Vendored: MediaPipe Tasks Vision 1.0.1 and the face landmarker model
