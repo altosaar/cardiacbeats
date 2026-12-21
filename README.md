@@ -1,11 +1,13 @@
 # cardiacbeats
 
-Webcam heart rate in the browser from BeatFormer and POS together, with a
+Webcam heart rate in the browser from ME-rPPG and POS together, with a
 kick drum (Tone.js) and a flash on every predicted beat, so you can check
 it against your own pulse, a closed hi-hat on every blink and a jump tone
 when the mouth opens. Everything
 runs on the device; no video or signal leaves it. It implements
-`docs/realtime-poc-spec.md` from the BeatFormer repo.
+`docs/realtime-poc-spec.md` from the BeatFormer repo, with ME-rPPG
+(Wang et al. 2025, MIT) in place of BeatFormer since 2026-12-21; see
+[Model](#model).
 
 ```
 node test/serve.mjs            # then http://localhost:8080/
@@ -34,18 +36,19 @@ your taps as a reference. It only measures; nothing moves the kicks, so a
 bias stays visible. Speed your heart up (stand, then sit) and watch the
 BEAT FILTER rate and the kicks follow.
 
-The kick marks the peak of BeatFormer's rPPG signal. On PURE that comes
-about one frame after the trough of the finger PPG, near the start of the
-pulse wave (assuming PURE's PPG rises with blood volume). Your carotid is
+The kick marks the peak of ME-rPPG's (negated) rPPG signal. On PURE that
+comes near the trough of the finger PPG, near the start of the pulse wave
+(assuming PURE's PPG rises with blood volume). Your carotid is
 closer to the heart than your face, so a small constant offset is
 expected; the TAPS row measures it.
 
 Light from the front, even across the face, matters most: a single lamp
 above the face leaves POS's SNR below 0 dB, and the page then times beats
-from BeatFormer alone.
+from ME-rPPG alone.
 
-SAVE SESSION downloads everything the pipeline saw (per-frame means with
-their arrival times, taps, kicks; about 4 kB per second, no video).
+SAVE SESSION downloads everything the pipeline saw (per frame ME-rPPG's
+output and POS's skin means, with their arrival times; taps, kicks; about
+4 kB per second, no video).
 `node test/replay.mjs session.json` replays it offline through
 `src/pipeline.js`, the same code the page runs (kicks within about 15 ms
 of the live run: the display loop's frame times are not recorded), prints
@@ -60,15 +63,16 @@ camera frame (capture.js: rVFC, capture time)
   └─ face-worker: MediaPipe face landmarker (IMAGE mode, every frame)
        ├─ eye aspect ratio per eye → blinks.js → hi-hat on each close
        ├─ mouth aspect ratio → a jump tone each time the mouth opens
+       ├─ face mesh bounding box → 36×36 by area (cv2 INTER_AREA) →
+       │    model-worker: one ME-rPPG step per frame (ONNX, wasm, 1 thread,
+       │    recurrent state) → one rPPG sample
        └─ 5-frame causal median → crop box ×1.2 → skin mask (face polygons
-          minus lips and eyes) → 96×96 → model means (min-max floor, all
-          pixels), POS means (skin pixels)
-            └─ window.js: exact 30 Hz grid, last 300 samples (restart on a
-               0.2 s gap or 0.5 s without a face)
+          minus lips and eyes) → 96×96 → POS means (skin pixels)
+  both, per frame └─ window.js: exact 30 Hz grid, last 300 samples (restart,
+               with ME-rPPG's state, on a 0.2 s gap or 0.5 s without a face)
                  ├─ every sample: POS (dsp.js) → beats.js → a POS beat
-                 └─ every 1 s: model-worker (BeatFormer ONNX, wasm, 4 threads)
-                    and POS over the window → signal.js: detrend,
-                    band-pass, chirp-z HR, SNR, peaks
+                 └─ every 1 s: ME-rPPG's and POS's windows → signal.js:
+                    detrend, band-pass, chirp-z HR, SNR, peaks
   fusion.js: quality gate, POS offset and per-source sd learned online
   beatfilter.js: Kalman filter over beats → kick clock → audio.js kick + flash
 ```
@@ -79,35 +83,40 @@ camera frame (capture.js: rVFC, capture time)
 | `src/main.js` | Browser glue: camera, workers, sound, blinks, readout, controls |
 | `src/pipeline.js` | The signal path from samples to kicks, recordable and replayable (pure) |
 | `src/capture.js` | Frame clock: one callback per camera frame with its capture time |
-| `src/face-worker.js` | Landmarks, eye and mouth openness, masked crop and means per frame |
-| `src/roi.js` | Crop box, mask polygons, landmark smoothing, frame means (pure) |
+| `src/face-worker.js` | Landmarks, eye and mouth openness, ME-rPPG's crop and POS's skin means per frame |
+| `src/roi.js` | ME-rPPG's face box and area resize; POS's crop box, mask polygons, landmark smoothing, skin means (pure) |
 | `src/window.js` | Resampling to 30 Hz and the 300-sample window (pure) |
-| `src/model-worker.js` | BeatFormer on ONNX Runtime Web |
+| `src/model-worker.js` | ME-rPPG on ONNX Runtime Web, one step per frame, in order |
+| `src/merppg.js` | ME-rPPG's step: crop, frame interval and recurrent state in, one sample out; restarts on a gap (pure) |
 | `src/dsp.js` | Smoothness-priors detrend and POS, windowed and streaming (pure) |
 | `src/beats.js` | Streaming beat detection on POS: band-pass, peaks, cosine-fit timing (pure) |
 | `src/signal.js` | HR, SNR and peaks of a window, as BeatFormer's `evaluate.py` (pure) |
-| `src/fusion.js` | Gate, and BeatFormer and POS beats into the filter, each with its sd (pure) |
+| `src/fusion.js` | Gate, and ME-rPPG and POS beats into the filter, each with its sd (pure) |
 | `src/beatfilter.js` | Kalman filter over beat numbers for late and out-of-order beats, and the kick clock (pure) |
 | `src/blinks.js` | Blink and wink detection from each eye's openness (pure) |
 | `src/taps.js` | Tap scoring (pure) |
 | `src/audio.js`, `src/view.js` | Kick, hi-hat and jump; drawing |
-| `models/beatformer_means.onnx` | BeatFormer-SCL, means → rPPG (from BeatFormer's `export/`) |
+| `models/merppg/` | ME-rPPG: `model.onnx`, its initial state (`state.bin`, `state-layout.json`) and `LICENSE` |
+| `tools/` | `import-merppg.mjs` (models/merppg/ from an ME-rPPG checkout), `golden-merppg.py` (test vectors); not deployed |
 | `vendor/` | Pinned, self-hosted dependencies, hashed in `vendor/manifest.json` |
 
 ### Beat timing
 
-BeatFormer's peaks are the cleanest beat times, but they come 0.5–3 s late:
-the model sees a 10 s window once a second, and the last half second of
-the window is too close to its edge. POS beats from the streaming detector
+The peaks of ME-rPPG's band-passed 10 s window are the cleanest beat
+times, but they come 0.5–3 s late: the window is analysed once a second,
+and its last half second is too close to its edge for the zero-phase
+band-pass. (ME-rPPG's own output is causal, one sample per frame; beats
+detected on it as it streams, as POS's are, could come sooner. Not done
+yet.) POS beats from the streaming detector
 come 0.2 s after the pulse but are noisier. `fusion.js` feeds both to
 `beatfilter.js`:
 
-- Each good window replaces all of BeatFormer's earlier beat times, so
+- Each good window replaces all of the model's earlier beat times, so
   every beat is timed by the latest window that saw it. Peaks in the
   window's last 3 s get the edge sd, learned online as the scatter of a
   young peak against the same beat re-timed deep in a later window (4–9 s
   old); deeper peaks get 10 ms.
-- POS beats are shifted by their median offset from BeatFormer's interior
+- POS beats are shifted by their median offset from the model's interior
   peaks, and their sd is their robust scatter about them (1.4826 × MAD).
   They count only while POS's own window has SNR ≥ 0 dB, and a bad window
   takes back the POS beats it covers: spurious POS peaks are outliers, not
@@ -115,7 +124,7 @@ come 0.2 s after the pulse but are noisier. `fusion.js` feeds both to
 - The window's HR is a weak prior on the period (± 2 BPM), and the period
   is kept within ± 30 % of it.
 - While the last window failed the quality gate, or before the first one,
-  BeatFormer's and POS's sds are 3× larger, so POS alone starts the kicks
+  the model's and POS's sds are 3× larger, so POS alone starts the kicks
   and the next good window pulls them back. Only good windows set the rate
   prior and teach the offset and the sds.
 
@@ -139,7 +148,7 @@ ahead and scheduled through `getOutputTimestamp`, so output latency is
 included.
 
 On the simulated heart in `test/sim.js` (65 → 88 BPM, 15 ms beat-to-beat
-jitter, POS ± 45 ms, BeatFormer ± 8 ms inside the window and ± 25 ms at its
+jitter, POS ± 45 ms, the model ± 8 ms inside the window and ± 25 ms at its
 edge) the kicks are −2 to 14 ± 41–61 ms from the true beats (seeds 1–5),
 with 0–2 % of beats left without a kick within 150 ms. With POS at ± 80 ms
 it is 0–3 %; with 40 % spurious POS peaks (POS SNR < 0) 0 %, where the
@@ -147,7 +156,7 @@ first version of this filter missed 77–92 %, as in a real session with
 long gaps in the kicks. With exact beat times the filter reaches ± 17 ms,
 the 15 ms jitter, so what remains comes from the timing noise of the
 newest beats. The real numbers depend on how noisy real POS and
-BeatFormer peaks are, which the carotid test measures.
+ME-rPPG peaks are, which the carotid test measures.
 
 ### Blinks
 
@@ -168,27 +177,54 @@ above 0.3, and can play again only after it falls below 0.15, so one
 opening is one tone. The MOUTH row shows the ratio live, for tuning the
 thresholds in `src/main.js`.
 
-### Measured for this page (in the BeatFormer repo, on PURE)
+### Model
 
-- Polarity and lag: on 60 windows (sessions 01–10, `-01`), BeatFormer and
-  POS correlate positively in 59 of them, and BeatFormer leads POS by about
-  half a frame (17 ms; the subjects-01–08 model led by 2 frames). Both
-  anti-correlate with the finger PPG: BeatFormer peaks about 1.5 frames
-  after its trough, POS about 2. The page learns the offset online, so a
-  retrained model needs no change as long as its sign matches POS's.
-- Quality gate (spec §4.8, open item 2): on 745 windows (all 59 sessions,
-  10 s every 5 s), SNR ≥ 0 dB plus agreement within 3 BPM passes 81 % of
-  windows, and 99.0 % of those are within 3 BPM of the PPG. The model was
-  trained on all of them, so this is optimistic.
-- Accuracy, 10 s windows within 3 BPM of the PPG: 84.8 % of the 745 (the
-  subjects-01–08 model: 85.2 %); on subjects 09–10, 70.8 % (73.4 % for the
-  subjects-01–08 model, for which they were held out). The larger training
-  set did not improve PURE accuracy, and no PURE session is held out from
-  it any more.
+ME-rPPG (Wang et al. 2025, github.com/KegangWangCCNU/ME-rPPG, commit
+3241df8, MIT) replaced BeatFormer on 2026-12-21: its license allows deployment, it
+streams (one 36×36 crop in, one sample out per frame, about 8 ms in
+headless Chrome on an M1 Max instead of BeatFormer's 300 ms per window),
+and it was more accurate in the BeatFormer repo's benchmark
+(`scripts/compare_streaming.py`, the same detrend + band-pass + chirp-z HR
+for every method; ME-rPPG trained on RLAP, BeatFormer on PURE):
+
+| Video-level HR MAE (BPM) | POS | BeatFormer | ME-rPPG | FacePhys |
+| --- | --- | --- | --- | --- |
+| PURE, subjects 09–10 (12 videos) | 0.33 | 4.50 | 0.52 | 0.58 |
+| MMPD, all 660 videos | 13.05 | 10.19 | 6.74 | 7.36 |
+
+FacePhys was about as accurate, but its license does not allow
+deployment.
+
+On the page itself, with PURE sessions played through Chrome's fake camera
+(local only; PURE is not redistributable): on 10-01 (78 BPM) ME-rPPG reads
+77.6 BPM, as BeatFormer did; on 09-01 (45 BPM) ME-rPPG reads 44.9 BPM and
+the beat filter tracks at 44.0, where BeatFormer read 90 (an octave error)
+and failed the gate.
+
+The synthetic face of the browser test (a still portrait with its green
+channel modulated) is a weak input for ME-rPPG: it finds the 72 BPM, but
+at about 0 dB SNR (BeatFormer: 12 dB), so many windows fail the gate.
+
+Measured with ME-rPPG offline (Python, on the BeatFormer repo's preprocessed
+PURE and MMPD):
+
+- Sign: ME-rPPG's output and POS's are 108–119° apart at the heart rate on
+  clean windows (both within 3 BPM of the PPG) of PURE and of MMPD's
+  stationary videos. `merppg.js` negates the output, so POS follows it by
+  60–70° (about 0.15 s), an offset the fusion learns online (on the PURE
+  sessions above: −24 and +36 ms after beat detection).
+- Quality gate (SNR ≥ 0 dB and agreement within 3 BPM of POS): on PURE's
+  12 test sessions (154 windows of 10 s every 5 s) 95.5 % of windows pass
+  and 99.3 % of those are within 3 BPM of the PPG (BeatFormer: 81 % and
+  99.0 %). On MMPD (7164 windows) 24 % pass, and 96.5 % of those are
+  within 3 BPM: walking passes 6 % (75 % correct), skin types 5–6 pass
+  3–8 %.
+- Accuracy, 10 s windows within 3 BPM of the PPG: 96 % on PURE's test
+  sessions, 59 % on MMPD.
 
 ### Deviations from the spec
 
-- The mask polygons use the frame's smoothed landmarks mapped into the
+- POS's mask polygons use the frame's smoothed landmarks mapped into the
   crop, rather than landmarks detected again on the crop (that would double
   the 14–17 ms per frame). The box keeps the size of the first face of the
   window, as the reference does.
@@ -203,24 +239,33 @@ thresholds in `src/main.js`.
 
 ```
 npm install                                   # Playwright, for the browser test only
-npm test                                      # Node: golden vectors, ONNX parity, window, filter, fusion, blinks
+npm test                                      # Node: golden vectors, ME-rPPG parity, crops, window, filter, fusion, blinks
 node test/make-y4m.mjs [--variant blink]      # the synthetic face as a fake-camera video (about 200 MB, not committed)
 node test/browser.mjs [--variant blink]       # the page in Chrome on that video
 node test/verify-vendor.mjs                   # vendored files against their hashes
 ```
 
-The Node tests check the pipeline against BeatFormer's
-`export/golden_synthetic.json`: detrend and band-pass within 1e-6 of
-scipy, HR within 0.1 BPM, and the vendored ONNX Runtime Web within 1.4e-3
-relative of the exported model (spec: 5e-3). The beat filter and fusion
+The Node tests check the signal path against BeatFormer's
+`export/golden_synthetic.json` (detrend and band-pass within 1e-6 of
+scipy, HR within 0.1 BPM), and ME-rPPG against
+`test/fixtures/golden_merppg.json` (`tools/golden-merppg.py`): the 36×36
+area resize within 1e-6 of cv2, and 120 steps on the vendored ONNX Runtime
+Web within 1e-3 relative of ONNX Runtime in Python, at fixed and at
+jittered frame intervals. The beat filter and fusion
 run on the simulated heart, including poor POS; the blink detector runs on
 seven seeded eye traces (blinks, winks, looking down, glasses, 15 Hz, a
 lost face, blendshape scores). `browser.mjs` runs the page on Chrome's
-fake camera and checks the HR, the kicks, the model time (about 300 ms per
-window on an M1 Max, headless) and, on the blink variant, the blinks and
+fake camera and checks the HR, the kicks, the model time (about 8–12 ms
+per frame on an M1 Max, headless) and, on the blink variant, the blinks and
 winks.
 
 ## Previous architecture
+
+Commit `9ce77ee` is the last one with BeatFormer (BeatFormer-SCL trained
+on all 59 PURE sessions, per-frame mean colours → rPPG over 10 s windows,
+once a second, about 300 ms per window); sessions saved there (version 1)
+replay only there.
+
 
 Commit `ceb6271` (2026-09-29) is the last one with the previous
 architecture, v2 of the heartbeat-js port, with its plan in `spec.md` and
@@ -261,12 +306,10 @@ Tag `v0.1.0` is the original heartbeat-js baseline.
 
 GPL-3.0, inherited from heartbeat-js. See [LICENSE](LICENSE).
 
-`models/beatformer_means.onnx` is BeatFormer-SCL (code MIT, Comas et al.,
-arXiv 2507.14885) trained label-free on all 59 PURE sessions
-(`runs/scl_all/checkpoints/last.pt`, exported by `scripts/export_onnx.py`,
-BeatFormer commit 7c56a12). It replaced the model trained on subjects
-01–08 (`runs/scl_toolbox`). PURE is licensed for research only; check its
-terms before relying on the deployed copy.
+`models/merppg/` is ME-rPPG (MIT, "Copyright (c) 2025 汪汪"; see
+`models/merppg/LICENSE`), from github.com/KegangWangCCNU/ME-rPPG commit
+3241df8, trained by its authors on RLAP; the state is converted from
+`state.json` by `tools/import-merppg.mjs`.
 
 Vendored: MediaPipe Tasks Vision 1.0.1 and the face landmarker model
 (Apache-2.0), ONNX Runtime Web 1.30.0 (MIT), Tone.js 15.1.22 (MIT).

@@ -3,6 +3,8 @@
 //
 // SPDX-License-Identifier: GPL-3.0-only
 
+import {MODEL_SIZE} from './roi.js';
+
 const FG = '#fff';
 const FLASH_MS = 100;
 const PAST_MS = 8000;
@@ -61,8 +63,8 @@ export class View {
     }
   }
 
-  // Face box over the video, and the model's 96×96 crop
-  face({box, crop}) {
+  // ME-rPPG's face box over the video, and its 36×36 input
+  face({box, input}) {
     const {ctx, w, h} = fit(this.overlay);
     ctx.clearRect(0, 0, w, h);
     if (box) {
@@ -71,11 +73,15 @@ export class View {
       const ox = (w - box.frameW * s) / 2, oy = (h - box.frameH * s) / 2;
       ctx.strokeStyle = FG;
       ctx.lineWidth = 3;
-      ctx.strokeRect(ox + box.x * s, oy + box.y * s, box.side * s, box.side * s);
+      ctx.strokeRect(ox + box.x * s, oy + box.y * s, box.w * s, box.h * s);
     }
-    if (crop) {
-      this.cropCtx.drawImage(crop, 0, 0);
-      crop.close();
+    if (input) {
+      const img = this.cropImage ??= this.cropCtx.createImageData(MODEL_SIZE, MODEL_SIZE);
+      for (let i = 0; i < MODEL_SIZE * MODEL_SIZE; i++) {
+        for (let c = 0; c < 3; c++) img.data[4 * i + c] = 255 * input[3 * i + c];
+        img.data[4 * i + 3] = 255;
+      }
+      this.cropCtx.putImageData(img, 0, 0);
     }
   }
 
@@ -87,7 +93,7 @@ export class View {
 
   // Timeline, now at the right minus AHEAD_MS. Waves: [[t, y], ...];
   // marks: arrays of times
-  timeline(now, {bf = [], pos = [], kicks = [], taps = [], bfPeaks = [], posBeats = []}) {
+  timeline(now, {model = [], pos = [], kicks = [], taps = [], modelPeaks = [], posBeats = []}) {
     const {ctx, w, h} = fit(this.strip);
     ctx.clearRect(0, 0, w, h);
     const rowH = h / 4, x0 = LABEL_W;
@@ -95,7 +101,7 @@ export class View {
     ctx.fillStyle = ctx.strokeStyle = FG;
     ctx.font = getComputedStyle(this.strip).font;
     ctx.textBaseline = 'middle';
-    ['BF', 'POS', 'KICK', 'TAP'].forEach((label, i) => ctx.fillText(label, 8, (i + 0.5) * rowH));
+    ['ME', 'POS', 'KICK', 'TAP'].forEach((label, i) => ctx.fillText(label, 8, (i + 0.5) * rowH));
     ctx.lineWidth = 3;
     ctx.beginPath();
     for (let i = 1; i < 4; i++) { ctx.moveTo(0, i * rowH); ctx.lineTo(w, i * rowH); }
@@ -113,7 +119,7 @@ export class View {
       ctx.stroke();
       for (const t of marks) if (t >= now - PAST_MS) ctx.fillRect(x(t) - 3, row * rowH + 4, 6, 6);
     };
-    wave(bf, 0, bfPeaks);
+    wave(model, 0, modelPeaks);
     wave(pos, 1, posBeats);
     const ticks = (times, row) => {
       for (const t of times) {

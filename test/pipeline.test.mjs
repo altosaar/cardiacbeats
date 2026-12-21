@@ -1,14 +1,17 @@
 // node --test test/*.test.mjs
 //
-// Golden vectors from the BeatFormer repo (export/golden_synthetic.json,
-// spec §5), the means and the 30 Hz window, and the fusion on a simulated
-// heart whose rate climbs while two noisy sources report its beats.
+// Golden vectors: the signal path from the BeatFormer repo
+// (export/golden_synthetic.json, spec §5), ME-rPPG's crop and output from
+// cv2 and ONNX Runtime (golden_merppg.json, tools/golden-merppg.py); the
+// skin means and the 30 Hz window; and the fusion on a simulated heart
+// whose rate climbs while two noisy sources report its beats.
 
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {detrended, bandpass, czHr, analyse, peaks, FS} from '../src/signal.js';
-import {frameMeans, cropBox} from '../src/roi.js';
+import {skinMeans, cropBox, faceBox, areaResize, MODEL_SIZE} from '../src/roi.js';
+import {createMerppg} from '../src/merppg.js';
 import {SampleWindow, LENGTH} from '../src/window.js';
 import {TapScore} from '../src/taps.js';
 import {createBeatFilter} from '../src/beatfilter.js';
@@ -17,6 +20,7 @@ import {simulate, rng} from './sim.js';
 
 const root = new URL('../', import.meta.url);
 const golden = JSON.parse(await readFile(new URL('test/fixtures/golden_synthetic.json', root)));
+const goldenMe = JSON.parse(await readFile(new URL('test/fixtures/golden_merppg.json', root)));
 const maxAbs = (a, b) => Math.max(...Array.from(a, (v, i) => Math.abs(v - b[i])));
 const scale = a => Math.max(...Array.from(a, Math.abs));
 
@@ -28,23 +32,61 @@ test('detrend, band-pass and HR match the Python pipeline', () => {
   assert.ok(Math.abs(czHr(filtered) - golden.hr_bpm) <= 0.1, `hr ${czHr(filtered)}`);
 });
 
-test('ONNX Runtime Web (vendored) matches the exported model', async () => {
+// ME-rPPG on the vendored ONNX Runtime Web, through merppg.js as the page runs it
+async function merppg() {
   const ort = await import(new URL('vendor/onnxruntime-web@1.30.0/ort.wasm.bundle.min.mjs', root));
   ort.env.wasm.numThreads = 1;
   ort.env.logLevel = 'error';
   ort.env.wasm.wasmBinary = await readFile(new URL('vendor/onnxruntime-web@1.30.0/ort-wasm-simd-threaded.wasm', root));
-  const session = await ort.InferenceSession.create(await readFile(new URL('models/beatformer_means.onnx', root)));
-  const out = await session.run({means: new ort.Tensor('float32', Float32Array.from(golden.means.flat()), [1, LENGTH, 3])});
-  const rel = maxAbs(out.rppg.data, golden.rppg_onnx) / scale(golden.rppg_onnx);
-  assert.ok(rel <= 5e-3, `relative diff ${rel}`);
-  assert.ok(Math.abs(analyse(out.rppg.data).bpm - golden.hr_bpm) <= 0.1);
+  const dir = new URL('models/merppg/', root);
+  const session = await ort.InferenceSession.create(await readFile(new URL('model.onnx', dir)), {logSeverityLevel: 3});
+  const layout = JSON.parse(await readFile(new URL('state-layout.json', dir)));
+  const bin = await readFile(new URL('state.bin', dir));
+  return createMerppg(ort, session, layout, bin.buffer.slice(bin.byteOffset, bin.byteOffset + bin.byteLength));
+}
+
+const goldenFrames = (() => {
+  const u8 = Buffer.from(goldenMe.frames, 'base64'), n = MODEL_SIZE * MODEL_SIZE * 3;
+  return Array.from({length: u8.length / n}, (_, k) => Float32Array.from(u8.subarray(k * n, (k + 1) * n), v => v / 255));
+})();
+
+test('ME-rPPG on ONNX Runtime Web matches ONNX Runtime (Python), fixed and jittered frame times', async () => {
+  const m = await merppg();
+  for (const [name, dts] of [['out_fixed_dt', goldenFrames.map(() => 1 / 30)], ['out_jittered_dt', goldenMe.dts]]) {
+    m.reset();
+    let t = 1000;
+    const out = [];
+    for (const [k, crop] of goldenFrames.entries()) {
+      if (k) t += 1000 * dts[k];
+      out.push(await m.step(t, crop));
+    }
+    // merppg.js negates the output
+    const want = goldenMe[name].map(v => -v);
+    const rel = maxAbs(out, want) / scale(want);
+    assert.ok(rel <= 1e-3, `${name}: relative diff ${rel}`);
+  }
 });
 
-test('frame means: min-max floor for the model, skin pixels for POS', () => {
-  // 2 pixels: one masked (0), one skin (10, 20, 30); min 0, max 30
-  const rgba = Uint8ClampedArray.from([0, 0, 0, 255, 10, 20, 30, 255]);
-  const m = frameMeans(rgba);
-  assert.deepEqual(m.model, [Math.floor(10 * 255 / 30) / 2, Math.floor(20 * 255 / 30) / 2, 255 / 2]);
+test('ME-rPPG starts over after a 0.2 s gap, as the window does', async () => {
+  const m = await merppg();
+  const first = await m.step(0, goldenFrames[0]);
+  await m.step(33, goldenFrames[1]);
+  assert.equal(await m.step(300, goldenFrames[0]), first);
+});
+
+test('face crop: the landmarks bounding box, cv2 INTER_AREA to 36×36', () => {
+  const {w, h, rgb} = goldenMe.patch, src = Buffer.from(rgb, 'base64'), rgba = new Uint8ClampedArray(w * h * 4);
+  for (let i = 0; i < w * h; i++) rgba.set([src[3 * i], src[3 * i + 1], src[3 * i + 2], 255], 4 * i);
+  const out = areaResize(rgba, w, h);
+  assert.ok(maxAbs(out, goldenMe.area) <= 1e-6, `max diff ${maxAbs(out, goldenMe.area)}`);
+  // Python's round() (halves to even); points at 0 or less left out; inside the frame
+  const box = faceBox([{x: 0.25, y: 0.5}, {x: 0.75, y: 1.2}, {x: -0.1, y: 0.3}], 2 * 101, 200);
+  assert.deepEqual(box, {x: 50, y: 60, w: 102, h: 140});
+});
+
+test('skin means: the mean colour of the unmasked pixels', () => {
+  // 2 pixels: one masked (0), one skin (10, 20, 30)
+  const m = skinMeans(Uint8ClampedArray.from([0, 0, 0, 255, 10, 20, 30, 255]));
   assert.deepEqual(m.pos, [10, 20, 30]);
   assert.equal(m.skin, 0.5);
 });
@@ -58,7 +100,7 @@ test('crop box: square of the first frame, ×1.2, inside the frame', () => {
 
 test('window: exact 30 Hz grid from jittered frames, restarts on a gap', () => {
   const w = new SampleWindow();
-  const s = v => ({model: [v, v, v], pos: [v, v, v]});
+  const s = v => ({model: [v], pos: [v, v, v]});
   let t = 1000;
   for (let i = 0; i < 400; i++) {
     t += 1000 / 30 + (i % 2 ? 6 : -6);
@@ -73,7 +115,7 @@ test('window: exact 30 Hz grid from jittered frames, restarts on a gap', () => {
 
 test('window: no face for over 0.5 s restarts', () => {
   const w = new SampleWindow();
-  w.push(0, {model: [1, 1, 1], pos: [1, 1, 1]});
+  w.push(0, {model: [1], pos: [1, 1, 1]});
   assert.equal(w.push(400, null).restarted, false);
   assert.equal(w.push(600, null).restarted, true);
 });
@@ -176,12 +218,12 @@ test('fusion on a simulated heart: kicks land on the beats while the rate climbs
   for (const seed of [1, 2, 3]) {
     const r = simulate(seed);
     console.log(`seed ${seed}: kick − beat ${r.mean.toFixed(1)} ± ${r.sd.toFixed(1)} ms over ${r.n} kicks ` +
-      `(ramp ${r.ramp.mean.toFixed(0)} ± ${r.ramp.sd.toFixed(0)}); sd BF edge ${r.stats.sdBf.toFixed(0)} ms, ` +
+      `(ramp ${r.ramp.mean.toFixed(0)} ± ${r.ramp.sd.toFixed(0)}); sd model edge ${r.stats.sdModel.toFixed(0)} ms, ` +
       `POS ${r.stats.sdPos.toFixed(0)} ms, POS offset ${r.stats.posOffset.toFixed(0)} ms`);
     assert.ok(Math.abs(r.mean) < 20, `mean ${r.mean}`);
     assert.ok(r.sd < 65, `sd ${r.sd}`);
     assert.ok(Math.abs(r.stats.posOffset - 50) < 15, `offset ${r.stats.posOffset}`);
-    assert.ok(Math.abs(r.stats.sdBf - 25) < 10 && Math.abs(r.stats.sdPos - 45) < 22, 'learned sds');
+    assert.ok(Math.abs(r.stats.sdModel - 25) < 10 && Math.abs(r.stats.sdPos - 45) < 22, 'learned sds');
   }
 });
 

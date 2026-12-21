@@ -1,10 +1,11 @@
 // The page (docs/realtime-poc-spec.md in the BeatFormer repo): browser
 // glue around pipeline.js, which holds the signal path.
 //
-//   camera frame (capture.js) ─► face-worker (landmarks, 96×96 masked crop,
-//     means, eye openness)
-//     ├─ pipeline.js: window ─► POS beats + BeatFormer (model-worker) ─►
-//     │  fusion ─► beatfilter ─► a kick (Tone.js) and a flash per beat
+//   camera frame (capture.js) ─► face-worker (landmarks, 36×36 face crop,
+//     skin means, eye openness)
+//     ├─ model-worker: one ME-rPPG step per frame, in order ─► pipeline.js:
+//     │  window ─► POS beats + ME-rPPG and POS windows ─► fusion ─►
+//     │  beatfilter ─► a kick (Tone.js) and a flash per beat
 //     ├─ blinks.js ─► a closed hi-hat per blink, pitched by eye for a wink
 //     └─ mouth aspect ratio ─► a jump tone each time the mouth opens
 //
@@ -31,13 +32,15 @@ const view = new View();
 const faceWorker = new Worker(new URL('./face-worker.js', import.meta.url), {type: 'module'});
 const modelWorker = new Worker(new URL('./model-worker.js', import.meta.url), {type: 'module'});
 // Every input is recorded, for SAVE SESSION (about 4 kB per second)
-const pipe = new Pipeline({record: true, onModel: means => modelWorker.postMessage({means}, [means.buffer])});
+const pipe = new Pipeline({record: true});
 const {filter, fusion, taps, win, marks} = pipe;
 const blinks = new BlinkDetector();
 const blinkCount = {both: 0, left: 0, right: 0};
 const mouth = {mar: NaN, open: false, opens: 0};
 
-const perf = {faceMs: NaN, modelMs: NaN, late: 0, frames: 0, dropped: 0};
+const perf = {faceMs: NaN, modelMs: NaN, late: 0, frames: 0, dropped: 0, modelErrors: 0};
+// Face-worker results waiting for ME-rPPG's step on the same frame, oldest first
+const pending = [];
 let started = false, exposure = '-', sound = null, camera = null;
 let faceBusy = false, lastReadout = 0;
 
@@ -45,9 +48,9 @@ const ready = name => worker => new Promise((ok, fail) => worker.addEventListene
   if (data.type === 'ready') { view.log(`${name} ready${data.threads ? ` (${data.threads} threads)` : ''}`); ok(); }
   if (data.type === 'error') { view.log(`${name}: ${data.message}`); fail(new Error(data.message)); }
 }));
-const workersReady = Promise.all([ready('face landmarker')(faceWorker), ready('beatformer')(modelWorker)]);
+const workersReady = Promise.all([ready('face landmarker')(faceWorker), ready('me-rppg')(modelWorker)]);
 faceWorker.postMessage({type: 'init'});
-if (!crossOriginIsolated) view.log('not cross-origin isolated: coarse timers, one model thread');
+if (!crossOriginIsolated) view.log('not cross-origin isolated: coarse timers');
 
 // ---- per camera frame ------------------------------------------------------
 
@@ -80,17 +83,24 @@ faceWorker.addEventListener('message', ({data}) => {
   } else if (mouth.open && !(mouth.mar > MOUTH_CLOSED)) {
     mouth.open = false;
   }
-  if (pipe.sample(data.t, data.sample, performance.now())) {
-    faceWorker.postMessage({type: 'reset'});
-    view.log('face lost or frames dropped: the 10 s window starts over, the beat filter coasts');
-  }
+  // ME-rPPG's step on this frame; the sample goes to the pipeline with its output
+  pending.push({t: data.t, pos: data.pos});
+  modelWorker.postMessage({t: data.t, crop: data.input}, data.input ? [data.input.buffer] : []);
 });
 
-// ---- once a second: BeatFormer's output ------------------------------------
+// ---- per camera frame: ME-rPPG's output ------------------------------------
 
 modelWorker.addEventListener('message', ({data}) => {
-  if (data.type === 'rppg') perf.modelMs = data.ms;
-  if (data.type === 'rppg' || (data.type === 'error' && pipe.job)) pipe.rppg(data.rppg ?? null, performance.now());
+  if (data.type !== 'rppg') return;
+  const frame = pending.shift();
+  if (!frame || frame.t !== data.t) throw new Error('model output out of order');
+  if (data.error && !perf.modelErrors++) view.log(`me-rppg: ${data.error}`);
+  if (Number.isFinite(data.ms)) perf.modelMs = data.ms;
+  const sample = frame.pos && Number.isFinite(data.rppg) ? {rppg: data.rppg, pos: frame.pos} : null;
+  if (pipe.sample(frame.t, sample, performance.now())) {
+    faceWorker.postMessage({type: 'reset'});
+    view.log('face lost or frames dropped: the 10 s window and ME-rPPG start over, the beat filter coasts');
+  }
 });
 
 // ---- per display frame: ticks, kicks, drawing ------------------------------
@@ -128,12 +138,12 @@ function rows(now) {
   const hr = r => r ? `${f1(r.bpm)} BPM   SNR ${f1(r.snrDb)} DB${last.gate.good ? '' : '   NOT GATED'}` : '-';
   return [
     ['STATUS', status()],
-    ['BEATFORMER', hr(last?.bf)],
+    ['ME-RPPG', hr(last?.model)],
     ['POS', hr(last?.pos)],
     ['BEAT FILTER', c.haveRate ? `${f1(c.bpm)} ± ${f1(c.sigmaBpm)} BPM   NEXT BEAT ± ${f0(c.sigmaPhaseMs)} MS   ${c.status.toUpperCase()}   ${c.beatsUsed} BEATS, ${c.beatsOutliers} OUTLIERS` : 'NO RATE YET'],
-    ['BEAT SD', `BF EDGE ${f0(s.sdBf)} MS (${s.nBf})   POS ${f0(s.sdPos)} MS (${s.nPos})   POS OFFSET ${signed(s.posOffset)} MS`],
+    ['BEAT SD', `MODEL EDGE ${f0(s.sdModel)} MS (${s.nModel})   POS ${f0(s.sdPos)} MS (${s.nPos})   POS OFFSET ${signed(s.posOffset)} MS`],
     ['TAPS', t.n ? `${t.n}   TAP - KICK ${signed(t.mean)} ± ${f0(t.sd)} MS   TAP RATE ${f1(t.bpm)} BPM` : 'TAP ON EACH PULSE YOU FEEL'],
-    ['TIMING', `FACE ${f1(perf.faceMs)} MS/FRAME   MODEL ${f0(perf.modelMs)} MS   FRAMES DROPPED ${perf.dropped}/${perf.frames}   KICKS LATE ${perf.late}`],
+    ['TIMING', `FACE ${f1(perf.faceMs)} MS/FRAME   MODEL ${f1(perf.modelMs)} MS/FRAME   FRAMES DROPPED ${perf.dropped}/${perf.frames}   KICKS LATE ${perf.late}`],
     ['BLINKS', `${blinkCount.both} BLINKS   ${blinkCount.left} LEFT WINKS   ${blinkCount.right} RIGHT WINKS`],
     ['MOUTH', `${f1(mouth.mar * 100)} % OPEN (TONE ABOVE ${MOUTH_OPEN * 100} %)   ${mouth.opens} OPENINGS`],
     ['CAMERA', `EXPOSURE ${exposure}`],

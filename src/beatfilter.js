@@ -1,5 +1,5 @@
 // A Kalman filter over beat numbers, for beat times that arrive late and
-// out of order (BeatFormer's peaks are 0.5–3 s old, POS's 0.2 s).
+// out of order (the model's window peaks are 0.5–3 s old, POS's 0.2 s).
 //
 // State at beat n: its time t, the period T to the next beat and the
 // period's change per beat A. From one beat to the next t ← t + T,
@@ -13,7 +13,7 @@
 // measurement arrives the filter runs again over the last 12 s of
 // measurements, in time order, so a late one counts exactly as if it had
 // come on time, and a source can replace its past measurements with better
-// ones (BeatFormer re-times every beat of its window once a second). The
+// ones (the model's window re-times every beat in it once a second). The
 // previous architecture's beat clock (beatclock.js, commit ceb6271)
 // instead updated its current state from a past beat, which over-weights
 // the rate when beats are 1 s old: on the simulated heart of test/sim.js

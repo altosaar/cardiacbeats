@@ -50,13 +50,14 @@ server.close();
 
 console.log(result.log);
 for (const [k, v] of Object.entries(result.rows)) console.log(`${k.padEnd(12)} ${v}`);
-const bf = Number(/([\d.]+) BPM/.exec(result.rows.BEATFORMER)?.[1]);
+const hr = Number(/([\d.]+) BPM/.exec(result.rows['ME-RPPG'])?.[1]);
 const checks = [
   ['no page errors', errors.length === 0, errors.join('; ')],
   ['cross-origin isolated', result.isolated, ''],
-  ['BeatFormer HR within 3 BPM of 72', Math.abs(bf - TRUE_BPM) <= 3, `${bf}`],
+  ['ME-rPPG HR within 3 BPM of 72', Math.abs(hr - TRUE_BPM) <= 3, `${hr}`],
   ['the beat filter has a rate', result.filter.haveRate, JSON.stringify(result.filter)],
-  ['model under 1 s per window', result.perf.modelMs < 1000, `${result.perf.modelMs?.toFixed(0)} ms`],
+  ['ME-rPPG under 20 ms per frame', result.perf.modelMs < 20, `${result.perf.modelMs?.toFixed(1)} ms`],
+  ['no ME-rPPG errors', result.perf.modelErrors === 0, `${result.perf.modelErrors}`],
   ['kicks in the last 9 s', result.kicks >= 8, `${result.kicks}`],
   ['no kick played late', result.perf.late === 0, `${result.perf.late}`],
 ];

@@ -1,11 +1,12 @@
-// The page's signal path without the browser: camera samples in, kicks
+// The page's signal path without the browser: per-frame samples in, kicks
 // out. main.js drives it live; test/replay.mjs drives it from a recorded
 // session, so a session can be replayed offline through exactly this code.
 //
-//   sample() per camera frame ─► window.js (30 Hz grid, last 300 samples)
+//   sample() per camera frame, with ME-rPPG's output for it (model-worker)
+//     and POS's skin means ─► window.js (30 Hz grid, last 300 samples)
 //     ├─ every grid sample: POS (dsp.js) ─► beats.js ─► fusion: POS beat
-//     └─ every 1 s once full: a model job (onModel) and the POS window;
-//        rppg() with BeatFormer's output ─► signal.js ─► fusion: window
+//     └─ every 1 s once full: ME-rPPG's and POS's windows ─► signal.js
+//        ─► fusion: window
 //   advance() per display frame ─► beatfilter.js ─► ticks (kicks)
 //
 // With record: true every input is logged with its arrival time (`now`),
@@ -15,7 +16,7 @@
 
 import {BeatDetector} from './beats.js';
 import {posLatest} from './dsp.js';
-import {SampleWindow, LENGTH} from './window.js';
+import {SampleWindow} from './window.js';
 import {FS, analyse, posSignal} from './signal.js';
 import {createBeatFilter} from './beatfilter.js';
 import {createFusion} from './fusion.js';
@@ -24,31 +25,32 @@ import {TapScore} from './taps.js';
 const UPDATE_MS = 1000;
 const POS_HISTORY = 2 * FS;       // samples for the streaming POS projection
 const KEEP_MS = 9000;             // marks kept for the timeline
+// Sessions recorded by the BeatFormer page (version 1) hold mean colours,
+// not ME-rPPG's output, and cannot be replayed through this pipeline
+export const SESSION_VERSION = 2;
 
 export class Pipeline {
-  // onModel(means): run BeatFormer on float32 [300 × 3], then call rppg()
-  constructor({onModel, record = false, filter: filterOptions = {}} = {}) {
-    this.onModel = onModel;
+  constructor({record = false, filter: filterOptions = {}} = {}) {
     this.win = new SampleWindow();
     this.filter = createBeatFilter(filterOptions);
     this.fusion = createFusion(this.filter);
     this.beats = new BeatDetector();
     this.taps = new TapScore();
     this.posHistory = [];
-    this.marks = {bf: [], pos: [], kicks: [], taps: [], bfPeaks: [], posBeats: []};
-    this.job = null;
+    this.marks = {model: [], pos: [], kicks: [], taps: [], modelPeaks: [], posBeats: []};
     this.lastUpdate = -Infinity;
-    this.last = null;             // latest window: {bf, pos, gate}
+    this.last = null;             // latest window: {model, pos, gate, tEnd}
     this.face = false;
     this.log = record ? [] : null;
   }
 
-  // One camera frame: capture time t, {model, pos} means or null (no face).
-  // Returns true when the window started over.
+  // One camera frame: capture time t; sample {rppg, pos: [r, g, b]} (ME-rPPG's
+  // output and POS's skin means) or null (no face). Returns true when the
+  // window started over.
   sample(t, sample, now) {
-    this.log?.push(sample ? {k: 's', now, t, m: sample.model, p: sample.pos} : {k: 's', now, t});
+    this.log?.push(sample ? {k: 's', now, t, r: sample.rppg, p: sample.pos} : {k: 's', now, t});
     this.face = !!sample;
-    const {added, restarted} = this.win.push(t, sample);
+    const {added, restarted} = this.win.push(t, sample && {model: [sample.rppg], pos: sample.pos});
     if (restarted) {
       this.beats.reset();
       this.posHistory.length = 0;
@@ -65,26 +67,22 @@ export class Pipeline {
         this.fusion.onPosBeat(beat);
       }
     }
-    if (this.win.full && !this.job && t - this.lastUpdate >= UPDATE_MS) {
+    if (this.win.full && t - this.lastUpdate >= UPDATE_MS) {
       this.lastUpdate = t;
-      this.job = {t0: this.win.t[0], tEnd: this.win.t[LENGTH - 1], pos: posSignal(this.win.pos)};
-      this.onModel(this.win.modelInput());
+      this.update();
     }
     return restarted;
   }
 
-  // BeatFormer's output for the pending job (null: it failed)
-  rppg(rppg, now) {
-    this.log?.push({k: 'r', now});
-    const job = this.job;
-    this.job = null;
-    if (!rppg || !job) return;
-    const bf = analyse(rppg), pos = analyse(job.pos);
-    const {gate, peaks} = this.fusion.onWindow({t0: job.t0, tEnd: job.tEnd, bf, pos});
-    if (gate.good) this.beats.setRate(bf.bpm);
-    this.last = {bf, pos, gate, tEnd: job.tEnd};
-    this.marks.bf = Array.from(bf.filtered, (y, i) => [job.t0 + i * 1000 / FS, y]);
-    this.marks.bfPeaks = peaks;
+  // Both signals over the window, into the fusion
+  update() {
+    const t0 = this.win.t[0], tEnd = this.win.t.at(-1);
+    const model = analyse(this.win.modelSignal()), pos = analyse(posSignal(this.win.pos));
+    const {gate, peaks} = this.fusion.onWindow({t0, tEnd, model, pos});
+    if (gate.good) this.beats.setRate(model.bpm);
+    this.last = {model, pos, gate, tEnd};
+    this.marks.model = Array.from(model.filtered, (y, i) => [t0 + i * 1000 / FS, y]);
+    this.marks.modelPeaks = peaks;
   }
 
   // Per display frame: the kicks to schedule
@@ -96,7 +94,7 @@ export class Pipeline {
       this.log?.push({k: 'k', now, t: tick.tPlay});
     }
     for (const list of Object.values(this.marks)) {
-      if (list === this.marks.bf) continue;
+      if (list === this.marks.model) continue;
       while (list.length && (Array.isArray(list[0]) ? list[0][0] : list[0]) < now - KEEP_MS) list.shift();
     }
     return ticks;
@@ -115,6 +113,6 @@ export class Pipeline {
 
   // The recorded session, for test/replay.mjs
   session(meta = {}) {
-    return {version: 1, meta, events: this.log ?? []};
+    return {version: SESSION_VERSION, meta, events: this.log ?? []};
   }
 }

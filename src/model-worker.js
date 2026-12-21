@@ -1,29 +1,41 @@
-// Model worker: BeatFormer (ONNX, means → rPPG) on ONNX Runtime Web's wasm
-// backend. Input float32 [1, 300, 3] mean RGB, oldest first; output
-// float32 [1, 300] rPPG (spec §4.5).
+// Model worker: ME-rPPG (merppg.js) on ONNX Runtime Web's wasm backend,
+// one step per camera frame, in order.
 //
 // SPDX-License-Identifier: GPL-3.0-only
 
 import * as ort from '../vendor/onnxruntime-web@1.30.0/ort.wasm.bundle.min.mjs';
+import {createMerppg} from './merppg.js';
 
-const MODEL = new URL('../models/beatformer_means.onnx', import.meta.url).href;
+const DIR = new URL('../models/merppg/', import.meta.url);
 // The bundle carries its own glue: point it at the binary only
 ort.env.wasm.wasmPaths = {wasm: new URL('../vendor/onnxruntime-web@1.30.0/ort-wasm-simd-threaded.wasm', import.meta.url).href};
-// Threads need cross-origin isolation (SharedArrayBuffer)
-ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
+// One step takes a few ms; at this size threads add more than they save
+ort.env.wasm.numThreads = 1;
 
-// logSeverityLevel 3: errors only ("can't constant fold CastLike" at load is harmless)
-const session = ort.InferenceSession.create(MODEL, {executionProviders: ['wasm'], logSeverityLevel: 3});
-session.then(() => self.postMessage({type: 'ready', threads: ort.env.wasm.numThreads}),
+const model = Promise.all([
+  // logSeverityLevel 3: errors only
+  ort.InferenceSession.create(new URL('model.onnx', DIR).href, {executionProviders: ['wasm'], logSeverityLevel: 3}),
+  fetch(new URL('state-layout.json', DIR)).then(r => r.json()),
+  fetch(new URL('state.bin', DIR)).then(r => r.arrayBuffer()),
+]).then(([session, layout, state]) => createMerppg(ort, session, layout, state));
+model.then(() => self.postMessage({type: 'ready', threads: ort.env.wasm.numThreads}),
   e => self.postMessage({type: 'error', message: String(e?.message || e)}));
 
-self.onmessage = async ({data: {id, means}}) => {
+async function step({t, crop}) {
+  if (!crop) return {t, rppg: null};
   try {
-    const s = await session;
-    const t0 = performance.now();
-    const out = await s.run({means: new ort.Tensor('float32', means, [1, 300, 3])});
-    self.postMessage({type: 'rppg', id, rppg: out.rppg.data, ms: performance.now() - t0});
+    const m = await model, t0 = performance.now();
+    const rppg = await m.step(t, crop);
+    return {t, rppg, ms: performance.now() - t0};
   } catch (e) {
-    self.postMessage({type: 'error', id, message: String(e?.message || e)});
+    return {t, rppg: null, error: String(e?.message || e)};
   }
+}
+
+// One message per camera frame, {t, crop} or {t, crop: null} (no face),
+// each answered in order with {type: 'rppg', t, rppg}. Steps are chained:
+// each needs the state the one before left
+let queue = Promise.resolve();
+self.onmessage = ({data}) => {
+  queue = queue.then(() => step(data)).then(r => self.postMessage({type: 'rppg', ...r}));
 };
