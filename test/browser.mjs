@@ -3,7 +3,7 @@
 // (node test/make-y4m.mjs [--variant blink]); the blink variant also
 // checks the blinks.
 //
-// Usage: node test/browser.mjs [--seconds 30] [--variant strong|blink] [--headed] [--save session.json] [--shot page.png]
+// Usage: node test/browser.mjs [--seconds 30] [--variant strong|blink] [--headed] [--mbps 20] [--save session.json] [--shot page.png]
 
 import {access, writeFile} from 'node:fs/promises';
 import {join, dirname} from 'node:path';
@@ -22,7 +22,7 @@ const TRUE_BPM = 72;
 const seconds = Number(arg('seconds', 30));
 
 await access(Y4M).catch(() => { throw new Error(`${Y4M} missing: run node test/make-y4m.mjs --variant ${VARIANT}`); });
-const server = await serve(ROOT);
+const server = await serve(ROOT, 0, Number(arg('mbps', Infinity)));
 const browser = await chromium.launch({
   headless: !process.argv.includes('--headed'),
   args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream',
@@ -35,6 +35,8 @@ page.on('pageerror', e => errors.push(String(e)));
 page.on('console', m => { if (m.type() === 'error' && !m.text().includes('XNNPACK')) errors.push(m.text()); });
 await page.goto(`http://localhost:${server.address().port}/`);
 await page.click('#start');
+// On a slow line (--mbps), the seconds count from when everything has loaded
+await page.waitForFunction(() => /sound (on|off)/i.test(document.getElementById('log').textContent), null, {timeout: 120000});
 await page.waitForTimeout(seconds * 1000);
 
 const result = await page.evaluate(() => {
@@ -55,6 +57,7 @@ console.log(result.log);
 for (const [k, v] of Object.entries(result.rows)) console.log(`${k.padEnd(12)} ${v}`);
 const hr = Number(/([\d.]+) BPM/.exec(result.rows['ME-RPPG'])?.[1]);
 const checks = [
+  ['the sound started', result.audioState === 'running', result.audioState ?? /sound off.*/i.exec(result.log)?.[0]],
   ['no page errors', errors.length === 0, errors.join('; ')],
   ['cross-origin isolated', result.isolated, ''],
   ['ME-rPPG HR within 3 BPM of 72', Math.abs(hr - TRUE_BPM) <= 3, `${hr}`],

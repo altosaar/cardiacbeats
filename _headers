@@ -4,3 +4,8 @@
   Cross-Origin-Opener-Policy: same-origin
   Cross-Origin-Embedder-Policy: require-corp
   Cross-Origin-Resource-Policy: same-origin
+
+# Paths there carry their version, so a file never changes. SuperSonic's
+# workers must start within 5 s: from the cache, they do
+/vendor/*
+  Cache-Control: public, max-age=31536000, immutable

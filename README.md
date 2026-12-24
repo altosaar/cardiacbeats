@@ -311,6 +311,7 @@ the output, which puts its peaks near the trough of PURE's finger PPG
 ```
 npm install                                   # Playwright, for the browser test only
 npm test                                      # Node: golden vectors, ME-rPPG parity, crop, window, filter, fusion, blinks, harmony, gestures
+node test/browser.mjs --mbps 30               # the same on a slow line, as a first visit
 node test/sound.mjs                           # the sound engine in Chrome, recorded: kick timing, loudness, peaks (needs ffmpeg)
 node test/make-y4m.mjs [--variant blink]      # the synthetic face as a fake-camera video (about 200 MB, not committed)
 node test/browser.mjs [--variant blink]       # the page in Chrome on that video

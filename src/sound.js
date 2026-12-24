@@ -33,6 +33,33 @@ export function kickHz(root) {
   return 440 * 2 ** ((midi - 69) / 12);
 }
 
+// SuperSonic gives its workers 5 s to start, which they miss when their
+// files queue behind the page's models. So main.js calls this before it
+// asks for those: from then on the files come from the browser's cache
+let files = null;
+export function preloadSound() {
+  return files ??= Promise.all([
+    ...['dist/workers/osc_in_worker.js', 'dist/workers/osc_out_log_sab_worker.js', 'core/workers/clockwork_audio_worklet.js',
+      'core/wasm/clockwork-scsynth.wasm'].map(f => VENDOR + f), ...SYNTHS.map(n => `${DEFS}${n}.scsyndef`),
+  ].map(url => fetch(url).then(r => r.arrayBuffer()).catch(() => null)));
+}
+
+const START_TRIES = 3;
+async function startEngine(context) {
+  await preloadSound();
+  for (let tries = 1; ; tries++) {
+    const sonic = new SuperSonic({baseURL: `${VENDOR}dist/`, coreBaseURL: `${VENDOR}core/`, synthdefBaseURL: DEFS,
+      audioContext: context, scsynthOptions: {numInputBusChannels: 0, maxWireBufs: 256}});
+    try {
+      await sonic.init();
+      await sonic.loadSynthDefs(SYNTHS);
+      return sonic;
+    } catch (e) {
+      if (tries === START_TRIES) throw e;
+    }
+  }
+}
+
 // Call inside a click: the AudioContext is made before the first await
 export async function createSound() {
   // iOS: play with the ringer switch off, as a music app does
@@ -40,10 +67,7 @@ export async function createSound() {
   const phone = matchMedia('(pointer: coarse)').matches;
   const context = new AudioContext({latencyHint: phone ? 'balanced' : 'interactive', sampleRate: 48000});
   context.resume();
-  const sonic = new SuperSonic({baseURL: `${VENDOR}dist/`, coreBaseURL: `${VENDOR}core/`, synthdefBaseURL: DEFS,
-    audioContext: context, scsynthOptions: {numInputBusChannels: 0, maxWireBufs: 256}});
-  await sonic.init();
-  await sonic.loadSynthDefs(SYNTHS);
+  const sonic = await startEngine(context);
   const send = (...m) => sonic.send(...m);
   Object.values(GROUP).forEach(id => send('/g_new', id, 1, 0));
   send('/s_new', 'cb_master', NODE.master, 0, GROUP.master);

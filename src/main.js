@@ -22,7 +22,7 @@ import {FS} from './signal.js';
 import {GATE} from './fusion.js';
 import {Pipeline} from './pipeline.js';
 import {BlinkDetector} from './blinks.js';
-import {createSound} from './sound.js';
+import {createSound, preloadSound} from './sound.js';
 import {Conductor} from './conductor.js';
 import {Gestures, ramp} from './gestures.js';
 import {View} from './view.js';
@@ -36,6 +36,7 @@ const SETTLE_MS = 1500;           // auto-exposure settles before it is locked
 const READOUT_MS = 100;
 
 const view = new View();
+preloadSound();                  // before the workers ask for their models
 const faceWorker = new Worker(new URL('./face-worker.js', import.meta.url), {type: 'module'});
 const modelWorker = new Worker(new URL('./model-worker.js', import.meta.url), {type: 'module'});
 // Every input is recorded, for SAVE SESSION (about 4 kB per second)
