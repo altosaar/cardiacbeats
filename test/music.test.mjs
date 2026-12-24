@@ -1,0 +1,180 @@
+// The music's logic without a browser: gestures from landmarks, chords and
+// voice leading, and what hangs from each heartbeat.
+
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {poseFeatures, Gestures, REST} from '../src/gestures.js';
+import {Harmony, MODES} from '../src/harmony.js';
+import {Conductor} from '../src/conductor.js';
+
+const seeded = s => () => (s = (s * 16807) % 2147483647) / 2147483647;
+
+// A person facing the camera, shoulders 0.3 of the height apart (4:3)
+function person({left = null, right = null} = {}) {
+  const lm = Array.from({length: 33}, () => ({x: 0.5, y: 0.5, visibility: 0}));
+  const put = (i, x, y) => { lm[i] = {x: 0.5 + x / (4 / 3), y, visibility: 1}; };
+  put(0, 0, 0.35); put(7, 0.06, 0.33); put(8, -0.06, 0.33); put(11, 0.15, 0.6); put(12, -0.15, 0.6);
+  if (left) { put(15, ...left); put(19, ...left); }
+  if (right) { put(16, ...right); put(20, ...right); }
+  return poseFeatures(lm, 4 / 3);
+}
+
+test('gestures: hands by the head, overhead, apart, and out of the picture', () => {
+  const rest = person(), head = person({left: [0.13, 0.33], right: [-0.13, 0.33]});
+  assert.deepEqual([rest.near, rest.raised, rest.spread], [0, 0, REST.spread]);
+  assert.ok(head.near > 0.95 && head.raised > 0.5, JSON.stringify(head));
+  const one = person({left: [0.13, 0.33]});
+  assert.ok(one.near > 0.5 && one.near < 0.75, `one hand ${one.near}`);
+  const wide = person({left: [0.5, 0.55], right: [-0.5, 0.55]});
+  assert.ok(wide.spread > 0.9 && wide.near < 0.05, JSON.stringify(wide));
+  const up = person({left: [0.4, 0.1], right: [-0.4, 0.1]});
+  assert.ok(up.raised > 0.95 && up.near < 0.1, JSON.stringify(up));
+  const lap = person({left: [0.1, 0.95], right: [-0.1, 0.95]});
+  assert.ok(lap.near === 0 && lap.raised === 0, JSON.stringify(lap));
+  assert.equal(poseFeatures(Array.from({length: 33}, () => ({x: 0, y: 0, visibility: 0})), 1), null);
+});
+
+test('gestures: leaning in, and motion above the camera noise, move smoothly and let go', () => {
+  const g = new Gestures();
+  let now = 0, biggest = 0;
+  const run = (s, height, diff, f = null) => {
+    for (const end = now + 1000 * s; now < end; now += 33) {
+      g.face(height, 0.033);
+      if (Math.round(now / 33) % 3 === 0) g.pose(f, diff);
+      const before = {...g.value};
+      g.step(now);
+      for (const k in before) biggest = Math.max(biggest, Math.abs(g.value[k] - before[k]));
+    }
+  };
+  run(5, 0.4, 1);
+  assert.ok(Math.abs(g.value.lean) < 0.01 && g.value.motion < 0.05, JSON.stringify(g.value));
+  run(3, 0.52, 8, person({left: [0.13, 0.33], right: [-0.13, 0.33]}));
+  assert.ok(g.value.lean > 0.6 && g.value.motion > 0.7 && g.value.near > 0.9, JSON.stringify(g.value));
+  run(8, 0.4, 1);
+  assert.ok(Math.abs(g.value.lean) < 0.25 && g.value.motion < 0.1 && g.value.near < 0.05, JSON.stringify(g.value));
+  assert.ok(biggest < 0.15, `largest step ${biggest}`);
+});
+
+test('gestures: eyebrows against your own resting face, not moved by blinks', () => {
+  for (const rest of [{up: 0, down: 0.75}, {up: 0.45, down: 0}, {up: 0.01, down: 0.2}]) {
+    const g = new Gestures();
+    let now = 0;
+    const run = (s, scores, blinking = false) => {
+      for (const end = now + 1000 * s; now < end; now += 33) { g.brow(scores, blinking, 0.033); g.step(now); }
+      return g.value.brow;
+    };
+    assert.ok(Math.abs(run(5, rest)) < 0.01);
+    assert.ok(run(1, {up: rest.up + 0.45, down: 0}) > 0.9 && g.flashes === 1, 'raised');
+    assert.ok(run(4, {up: rest.up + 0.45, down: 0}) > 0.8 && g.flashes === 1, 'held, one flash');
+    assert.ok(Math.abs(run(4, rest)) < 0.05, 'back to rest');
+    run(0.2, {up: rest.up, down: rest.down + 0.5}, true);
+    assert.ok(Math.abs(g.value.brow) < 0.05, 'a blink');
+    assert.ok(run(1, {up: rest.up, down: rest.down + 0.5}) < -0.8, 'frown');
+    run(3, null);
+    assert.ok(Math.abs(g.value.brow) < 0.05, 'no face');
+  }
+});
+
+test('harmony: every chord is in its key, clean, in range, and reached by small steps', () => {
+  for (let seed = 1; seed <= 20; seed++) {
+    const random = seeded(seed), h = new Harmony({random});
+    let last = null, moves = 0;
+    for (let i = 0; i < 150; i++) {
+      const c = h.next({brightness: random(), trend: 2 * random() - 1, spread: random(), lean: 2 * random() - 1, raised: random(), energy: random()});
+      const mode = MODES.find(([name]) => c.key.split(' ')[1] === name)[1], scale = mode.map(n => (n + h.tonic) % 12);
+      assert.ok(c.pcs.every(p => scale.includes(p)), `${c.name} in ${c.key}`);
+      const notes = [c.bass, ...[...c.voices].sort((a, b) => a - b)];
+      for (let a = 0; a < 5; a++) for (let b = a + 1; b < 5; b++) {
+        const d = notes[b] - notes[a];
+        assert.ok(d > 0 && d !== 1 && !(d > 12 && d % 12 === 1), `${c.name}: ${notes}`);
+      }
+      assert.ok(notes[0] >= 33 && notes[1] >= 50 && notes[4] <= 82, `${notes}`);
+      if (last) c.voices.forEach((n, k) => { moves += Math.abs(n - last[k]); });
+      last = c.voices;
+    }
+    assert.ok(moves / 149 / 4 < 3, `seed ${seed}: ${(moves / 149 / 4).toFixed(2)} semitones per voice`);
+  }
+});
+
+test('harmony: brighter gestures give brighter modes; the key wanders with the pulse', () => {
+  const run = (brightness, trend, seed) => {
+    const h = new Harmony({random: seeded(seed), tonic: 0}), keys = [0];
+    let mode = 0, fifths = 0;
+    for (let i = 0; i < 80; i++) {
+      h.next({brightness, trend});
+      mode += h.mode / 80;
+      if (h.tonic !== keys.at(-1)) { fifths += (h.tonic - keys.at(-1) + 12) % 12 === 7 ? 1 : -1; keys.push(h.tonic); }
+    }
+    return {mode, fifths, moves: keys.length - 1};
+  };
+  for (const seed of [1, 2, 3, 4, 5]) {
+    const bright = run(1, 0, seed), rest = run(0.7, 0, seed), dark = run(0.2, 0, seed);
+    assert.ok(bright.mode < 0.2 && rest.mode > 0.8 && rest.mode < 2 && dark.mode > 2.5, `${bright.mode} ${rest.mode} ${dark.mode}`);
+    assert.ok(rest.moves >= 2 && rest.moves <= 25, `${rest.moves} keys in 80 chords at rest`);
+    assert.ok(run(0.7, 1, seed).fifths > 5 && run(0.7, -1, seed).fifths < -5, 'up by fifths speeding up, down slowing');
+  }
+});
+
+// Beats at `bpm(t)` for `s` seconds under gesture g
+function play(c, from, s, bpm, g = REST) {
+  const out = [];
+  let t = from;
+  for (; t < from + 1000 * s; t += 60000 / bpm) out.push(...c.beat({tPlay: t, bpm}, 1, g));
+  return [out, t];
+}
+
+test('conductor: one kick per beat at exactly its time; everything else around it', () => {
+  const c = new Conductor({random: seeded(3)});
+  const moving = {near: 0.8, raised: 0.5, spread: 0.9, lean: 0, motion: 0.9};
+  let t = 0;
+  for (const g of [REST, moving]) {
+    const beats = [], events = [];
+    for (let i = 0; i < 100; i++, t += 812.345) { beats.push(t); events.push(...c.beat({tPlay: t, bpm: 60000 / 812.345}, 1, g)); }
+    assert.deepEqual(events.filter(e => e.kind === 'kick').map(e => e.t), beats);
+    assert.ok(events.filter(e => e.kind === 'chord').every(e => beats.includes(e.t)));
+    for (const e of events.filter(e => e.kind === 'pluck')) assert.ok(beats.every(b => Math.abs(b - e.t) > 100), 'plucks leave the beat alone');
+  }
+});
+
+test('conductor: moving quickens and brightens the harmony; stillness after it lets go once', () => {
+  const c = new Conductor({random: seeded(5)});
+  const count = (e, kind) => e.filter(x => x.kind === kind).length;
+  const [rest, t1] = play(c, 0, 60, 66);
+  const [moving, t2] = play(c, t1, 30, 72, {near: 0.9, raised: 0.5, spread: 0.5, lean: 0, motion: 0.8});
+  assert.ok(c.releases === 0 && c.tension > 0.5);
+  assert.ok(count(moving, 'chord') / 30 > 2 * count(rest, 'chord') / 60, 'chords per second');
+  assert.ok(count(moving, 'pluck') / 30 > 2 * count(rest, 'pluck') / 60, 'plucks per second');
+  assert.ok(c.brightness({...REST, near: 1}) > c.brightness(REST));
+  const open = c.timbre(REST).t60;
+  const [still] = play(c, t2, 40, 70);
+  const release = still.filter(e => e.release);
+  assert.equal(release.length, 1);
+  assert.equal(release[0].chord.degree, 0);
+  assert.ok(release[0].t - t2 < 5000 && count(still, 'bell') >= 4);
+  c.bloom = 1;
+  assert.ok(c.timbre(REST).t60 > open + 5);
+});
+
+test('conductor: a blink rings a chord tone, winks to their own side; brows climb the chord', () => {
+  const c = new Conductor({random: seeded(9)});
+  assert.equal(c.bell('both'), null);
+  c.beat({tPlay: 0, bpm: 70}, 1);
+  const [l, b, r] = ['left', 'both', 'right'].map(e => c.bell(e));
+  for (const x of [l, b, r]) assert.ok(c.harmony.chord.pcs.includes(x.midi % 12));
+  const notes = c.flash(1000);
+  assert.ok(notes.length === 3 && notes.every((x, i) => x.t === 1000 + 75 * i && c.harmony.chord.pcs.includes(x.midi % 12)));
+  assert.ok(c.brightness({...REST, brow: 1}) > c.brightness(REST) && c.brightness({...REST, brow: -1}) < c.brightness(REST));
+  assert.ok(l.pan < 0 && b.pan === 0 && r.pan > 0 && l.midi < r.midi);
+});
+
+test('conductor: the trend follows the heart, not the filter settling at the start', () => {
+  const c = new Conductor({random: seeded(2)});
+  let t = 0;
+  const run = (n, bpm, sure) => { for (let i = 0; i < n; i++, t += 60000 / bpm) c.beat({tPlay: t, bpm}, sure); };
+  run(8, 95, 0.2); run(12, 70, 0.9);
+  assert.ok(Math.abs(c.trend) < 0.05, `${c.trend}`);
+  run(12, 78, 0.9);
+  assert.ok(c.trend > 0.6, `${c.trend}`);
+  run(30, 66, 0.9);
+  assert.ok(c.trend < -0.3, `${c.trend}`);
+});

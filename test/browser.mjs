@@ -1,9 +1,9 @@
 // End to end in Chrome: the page on the synthetic face (72 BPM) through the
 // fake camera. Needs test/fixtures/video/<variant>.y4m
 // (node test/make-y4m.mjs [--variant blink]); the blink variant also
-// checks the hi-hat's blinks.
+// checks the blinks.
 //
-// Usage: node test/browser.mjs [--seconds 30] [--variant strong|blink] [--headed] [--save session.json]
+// Usage: node test/browser.mjs [--seconds 30] [--variant strong|blink] [--headed] [--save session.json] [--shot page.png]
 
 import {access, writeFile} from 'node:fs/promises';
 import {join, dirname} from 'node:path';
@@ -38,11 +38,14 @@ await page.click('#start');
 await page.waitForTimeout(seconds * 1000);
 
 const result = await page.evaluate(() => {
-  const {filter, fusion, perf, marks} = window.cardiacbeats;
+  const {filter, fusion, perf, marks, mouth, conductor, sound} = window.cardiacbeats;
   const rows = Object.fromEntries([...document.querySelectorAll('#readout dt')].map(dt => [dt.textContent, dt.nextElementSibling.textContent]));
   return {rows, log: document.getElementById('log').textContent, filter: filter.state(performance.now()),
-    fusion: fusion.stats(), perf, kicks: marks.kicks.length, isolated: crossOriginIsolated};
+    fusion: fusion.stats(), perf, kicks: marks.kicks.length, isolated: crossOriginIsolated,
+    mouth: mouth.open, chords: conductor.harmony.recent.length, audio: sound?.load() ?? {}, audioState: sound?.context.state};
 });
+const shot = arg('shot', null);
+if (shot) await page.screenshot({path: shot, fullPage: true});
 const save = arg('save', null);
 if (save) await writeFile(save, await page.evaluate(() => JSON.stringify(window.cardiacbeats.pipe.session({test: 'browser.mjs'}))));
 await browser.close();
@@ -66,7 +69,10 @@ const nBlinks = (result.rows.BLINKS?.match(/\d+/g) ?? []).map(Number).reduce((a,
 if (VARIANT === 'blink') checks.push(['blinks and winks heard', nBlinks >= Math.floor(seconds / 4), result.rows.BLINKS]);
 else checks.push(['no blinks on a face that does not blink', nBlinks === 0, result.rows.BLINKS]);
 // The synthetic face's mouth never moves
-checks.push(['no mouth openings', /\b0 OPENINGS/.test(result.rows.MOUTH ?? ''), result.rows.MOUTH]);
+checks.push(['the mouth filter stays closed', result.mouth < 0.1, result.rows.MOUTH]);
+checks.push(['chords follow the beat', result.chords >= 2, `${result.chords}: ${result.rows.HARMONY}`]);
+checks.push(['the audio engine keeps up', result.audio.audioHealthPct >= 95 && result.audioState === 'running', `${result.audio.audioHealthPct} %`]);
+checks.push(['gestures run, under 60 ms a pose', result.perf.poseMs < 60, `${result.perf.poseMs?.toFixed(1)} ms`]);
 let failed = 0;
 for (const [name, ok, detail] of checks) {
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail ? ` (${detail})` : ''}`);

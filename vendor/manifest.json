@@ -14,16 +14,6 @@
     "license": "Apache-2.0",
     "integrity": "sha384-Fn1hBn6FOtpafalK9l5WJI3Hez1YVYj/bQ2omTHokRmFC7JZvp5Fk93+BKxm0cfo"
   },
-  "tone@15.1.22/Tone.js": {
-    "source": "https://registry.npmjs.org/tone/-/tone-15.1.22.tgz (package/build/Tone.js)",
-    "license": "MIT",
-    "integrity": "sha384-NWoslxaf/3dYwQk+uGziDYJFdsjBpVlU1WpFRexuDFcIk/5PJpCbpVXia2Uikeix"
-  },
-  "tone@15.1.22/Tone.js.LICENSE.txt": {
-    "source": "https://registry.npmjs.org/tone/-/tone-15.1.22.tgz (package/build/Tone.js.LICENSE.txt)",
-    "license": "MIT",
-    "integrity": "sha384-XVtnLCYD7RgYZf5WFfFAR3TUt7peBFY87I1EGT6sQ6QFht7zcTkYwg3VVW5yvixa"
-  },
   "face_landmarker@1/face_landmarker.task": {
     "source": "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
     "license": "Apache-2.0",
@@ -38,5 +28,55 @@
     "source": "https://registry.npmjs.org/onnxruntime-web/-/onnxruntime-web-1.30.0.tgz (package/dist/ort.wasm.bundle.min.mjs)",
     "license": "MIT",
     "integrity": "sha384-PLWz+nHEVHpjwBsO0YVdvQj6n5814Iv8E3b8FG0Rp/uIAtjFMCKOpP66iPzedrIG"
+  },
+  "supersonic@0.107.1/dist/supersonic.js": {
+    "source": "https://registry.npmjs.org/supersonic-scsynth/-/supersonic-scsynth-0.107.1.tgz (package/dist/supersonic.js)",
+    "license": "AGPL-3.0-or-later",
+    "integrity": "sha384-6l/LnLqBR+ZZepzZ2Tq6GkcTmxouKUvjxzNNLajlDitceyNPbMoI2/KLoe8KjtVp"
+  },
+  "supersonic@0.107.1/dist/chunks/chunk-V5WXEJ46.js": {
+    "source": "https://registry.npmjs.org/supersonic-scsynth/-/supersonic-scsynth-0.107.1.tgz (package/dist/chunks/chunk-V5WXEJ46.js)",
+    "license": "AGPL-3.0-or-later",
+    "integrity": "sha384-hOtPIBAoN1C8uPKDZuBq9+D3gbw/a+vS6uiU1tc6Q9i5Eh63DkvHPiinpQ09ulb3"
+  },
+  "supersonic@0.107.1/dist/chunks/params_manager-HGFUM4PN.js": {
+    "source": "https://registry.npmjs.org/supersonic-scsynth/-/supersonic-scsynth-0.107.1.tgz (package/dist/chunks/params_manager-HGFUM4PN.js)",
+    "license": "AGPL-3.0-or-later",
+    "integrity": "sha384-4AzzbG4YIs3Z0qy/O/G1bM5S72MC5U6UtXSGbs/PGejjpaaBcw24252Hl8phkM2U"
+  },
+  "supersonic@0.107.1/dist/workers/osc_out_log_sab_worker.js": {
+    "source": "https://registry.npmjs.org/supersonic-scsynth/-/supersonic-scsynth-0.107.1.tgz (package/dist/workers/osc_out_log_sab_worker.js)",
+    "license": "AGPL-3.0-or-later",
+    "integrity": "sha384-ogxE2/VMpSFu09//CrdHMWGDnzg9Nmi3GgdVZUllrH5W1mv/6AxJGivwR5VMuRhd"
+  },
+  "supersonic@0.107.1/dist/workers/osc_in_worker.js": {
+    "source": "https://registry.npmjs.org/supersonic-scsynth/-/supersonic-scsynth-0.107.1.tgz (package/dist/workers/osc_in_worker.js)",
+    "license": "AGPL-3.0-or-later",
+    "integrity": "sha384-aL5ZPbdwJU7DDNGjG2Epop0/fsuWpE7jWDwwtdT1DY3/Ee2jXWNSYoxGPChLRPnB"
+  },
+  "supersonic@0.107.1/core/wasm/clockwork-scsynth.wasm": {
+    "source": "https://registry.npmjs.org/supersonic-scsynth-core/-/supersonic-scsynth-core-0.107.1.tgz (package/wasm/clockwork-scsynth.wasm)",
+    "license": "AGPL-3.0-or-later",
+    "integrity": "sha384-fSPjCpg/qWjpy/RO0I41IhfOlDmvPTAZvG2jJjuTWR37ZiqRTVFLnPDwC3am4HQ7"
+  },
+  "supersonic@0.107.1/core/workers/clockwork_audio_worklet.js": {
+    "source": "https://registry.npmjs.org/supersonic-scsynth-core/-/supersonic-scsynth-core-0.107.1.tgz (package/workers/clockwork_audio_worklet.js)",
+    "license": "AGPL-3.0-or-later",
+    "integrity": "sha384-/6v+3FeVt6HcewVBM3nHVmCOge1RBrt2XUEBnTMbzXtRDsIbsmafD7zCvSc9+9qF"
+  },
+  "supersonic@0.107.1/LICENSE": {
+    "source": "https://registry.npmjs.org/supersonic-scsynth/-/supersonic-scsynth-0.107.1.tgz (package/LICENSE)",
+    "license": "AGPL-3.0-or-later",
+    "integrity": "sha384-ehxeeSqGOx3DWCpJd5vUgr1zldF40Zrli+d4qlciBnJu92OYh4F/k++rfxPzhZkT"
+  },
+  "supersonic@0.107.1/COPYING": {
+    "source": "https://registry.npmjs.org/supersonic-scsynth/-/supersonic-scsynth-0.107.1.tgz (package/COPYING)",
+    "license": "AGPL-3.0-or-later",
+    "integrity": "sha384-B1WjOW6Fj6GXGp4vAKdNU7peoJQGTZwirjs4aeP5rvOLlTkjRwqpVithoIQEMu4V"
+  },
+  "pose_landmarker_lite@1/pose_landmarker_lite.task": {
+    "source": "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+    "license": "Apache-2.0",
+    "integrity": "sha384-3Wk9dvRYo36b3Nc9xVjKamb4wCKt9FwiPjcHKfrvyJL/jXoGs+uRLnii6yjWLKul"
   }
 }

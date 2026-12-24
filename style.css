@@ -29,8 +29,11 @@ header, main {
   max-width: 980px;
 }
 
-header {
+header, footer {
   padding: 8px 12px;
+}
+
+header {
   margin-bottom: 16px;
 }
 

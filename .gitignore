@@ -1,4 +1,6 @@
 node_modules/
-profile/results/
 test/fixtures/video/*.y4m
 .deploy/
+.env
+profile/
+spec_v2.1/

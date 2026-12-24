@@ -1,9 +1,9 @@
 # cardiacbeats
 
-Webcam heart rate in the browser from ME-rPPG alone, with a
-kick drum (Tone.js) and a flash on every predicted beat, so you can check
-it against your own pulse, a closed hi-hat on every blink and a jump tone
-when the mouth opens. Everything
+Webcam heart rate in the browser from ME-rPPG alone, played as music: a
+synthesized kick and a flash on every predicted beat, so you can check it
+against your own pulse, and a slow harmony around it that your mouth,
+eyes, hands and stillness shape (see [Sound](#sound)). Everything
 runs on the device; no video or signal leaves it. It implements
 `docs/realtime-poc-spec.md` from the BeatFormer repo, with ME-rPPG
 (Wang et al. 2025, MIT) in place of BeatFormer since 2026-12-21, and
@@ -60,8 +60,8 @@ their kicks differ from the live ones.
 ```
 camera frame (capture.js: rVFC, capture time)
   └─ face-worker: MediaPipe face landmarker (IMAGE mode, every frame)
-       ├─ eye aspect ratio per eye → blinks.js → hi-hat on each close
-       ├─ mouth aspect ratio → a jump tone each time the mouth opens
+       ├─ eye aspect ratio per eye → blinks.js → a bell on each close
+       ├─ mouth aspect ratio → the pad's filter
        └─ face mesh bounding box → 36×36 by area (cv2 INTER_AREA) →
             model-worker: one ME-rPPG step per frame (ONNX, wasm, 1 thread,
             recurrent state) → one rPPG sample
@@ -71,7 +71,12 @@ camera frame (capture.js: rVFC, capture time)
                  └─ every 1 s: the window → signal.js: detrend, band-pass,
                     chirp-z HR, SNR, peaks
   fusion.js: quality gate, stream offset, match rate and sds learned online
-  beatfilter.js: Kalman filter over beats → kick clock → audio.js kick + flash
+  beatfilter.js: Kalman filter over beats → kick clock ─► conductor.js:
+       the kick, chords (harmony.js) and arpeggio of each beat ─► sound.js:
+       SuperSonic (synth/cardiacbeats.scd) + flash
+camera frame, about 12 a second
+  └─ pose-worker: MediaPipe pose landmarker (lite), picture motion ─►
+       gestures.js ─► conductor.js
 ```
 
 | File | Role |
@@ -92,7 +97,13 @@ camera frame (capture.js: rVFC, capture time)
 | `src/beatfilter.js` | Kalman filter over beat numbers for late and out-of-order beats, and the kick clock (pure) |
 | `src/blinks.js` | Blink and wink detection from each eye's openness (pure) |
 | `src/taps.js` | Tap scoring (pure) |
-| `src/audio.js`, `src/view.js` | Kick, hi-hat and jump; drawing |
+| `src/pose-worker.js` | Shoulders and hands from small frames, and how much of the picture moves |
+| `src/gestures.js` | Hands near the head, raised, apart; leaning; motion, as smooth controls (pure) |
+| `src/harmony.js` | Keys, modes, chords and voice leading (pure) |
+| `src/conductor.js` | What the music does on each beat; tension and release (pure) |
+| `src/sound.js` | SuperCollider's engine (SuperSonic): events stamped with the time they should be heard |
+| `src/view.js` | Drawing |
+| `synth/` | `cardiacbeats.scd`, the SynthDefs, and `defs/`, compiled by `npm run synths` (needs SuperCollider 3.14; not needed to run the page) |
 | `models/merppg/` | ME-rPPG: `model.onnx`, its initial state (`state.bin`, `state-layout.json`) and `LICENSE` |
 | `tools/` | `import-merppg.mjs` (models/merppg/ from an ME-rPPG checkout), `golden-merppg.py` (test vectors); not deployed |
 | `vendor/` | Pinned, self-hosted dependencies, hashed in `vendor/manifest.json` |
@@ -172,24 +183,73 @@ medians), so the match rate seldom turns it off. A POS stream in its place
 (roughly the design before; its own gate approximated) missed 56.5 % on
 PURE and 38.2 % on the 130 MMPD sessions.
 
-### Blinks
+### Blinks and eyebrows
 
-The face worker computes each eye's aspect ratio (Soukupová & Čech 2016)
-from the same landmarks, unsmoothed, every frame. `blinks.js` divides it by
-that eye's own open baseline and fires on the first frame an eye loses a
-good part of its openness of the last 100 ms: the onset of the blink, about
-50 ms after the lid starts to move. Looking down closes the eyes too slowly
-to fire. A blink plays a closed hi-hat at once; a wink is pitched by side.
+The face landmarker's blendshape scores (0.5 ms a frame more) give each
+eye's openness, unsmoothed, every frame. `blinks.js` measures how much of
+its openness of the last 100 ms an eye has lost: the onset of the blink. A
+blink is judged on both eyes' mean, a wink on one eye closing while the
+other keeps still (held one frame to be sure). Looking down is too slow to
+fire. A blink rings a bell at once; a wink rings a lower or higher chord
+tone on its own side.
+
+Checked on 24 PURE recordings (10 people, 30 to 40 s each: still, talking,
+moving, turning the head) with 188 blinks, against the eye aspect ratio
+used before. The blinks are those both signals found, plus ten added by eye
+from the frames; unclear cases are left out:
+
+| | Blinks found | False blinks and winks | Blinks taken for winks |
+| --- | --- | --- | --- |
+| Eye aspect ratio | 184 | 10 | 1 |
+| Blendshapes, both eyes together | 185 | 3 | 0 |
+
+Real winks are tested on synthetic traces only: nobody winks in PURE.
+
+Eyebrows are measured against your own resting face, learned in the first
+seconds (the scores rest anywhere from 0 to 0.8, by person), and held while
+the eyes are closed, since a blink drags them along.
 
 ### Mouth
 
 The mouth's aspect ratio is the gap between the inner lips (landmarks 13
 and 14) over the mouth's width (corners 61 and 291), from the same
-landmarks. The jump (the Jump sound of the Cinevva Tone.js game-audio
-tutorial's demo: C4, E4, G4 50 ms apart on a sine synth) plays once when it rises
-above 0.3, and can play again only after it falls below 0.15, so one
-opening is one tone. The MOUTH row shows the ratio live, for tuning the
-thresholds in `src/main.js`.
+landmarks. From 0.03 to 0.6 it opens the pad's filter, every frame.
+
+### Sound
+
+SuperSonic 0.107.1 (SuperCollider's scsynth in an AudioWorklet) plays the
+SynthDefs of `synth/cardiacbeats.scd`. The kick is always exactly the beat
+filter's: nothing quantizes or moves it. All else hangs from it.
+
+| You | The sound |
+| --- | --- |
+| Heartbeat | The kick, tuned to the chord's root or fifth; it ducks the pad and hall. Rounder and quieter while the beat filter is unsure |
+| Mouth | A resonant low-pass on the pad and formants from "oo" to "ah"; the resonance rises while it moves (+20 dB above 2 kHz fully open) |
+| Blink, wink | A bell on a chord tone, nearly all of it in the hall |
+| Eyebrows raised, frowning | Three quick notes climb the chord as they go up; brighter harmony and pad while raised, darker and warmer in a frown |
+| Hands near the head | Brighter modes (towards lydian), faster chords, more arpeggio |
+| Hands raised | Higher voices, a longer hall with an octave shimmer |
+| Hands apart | Wider voicings, stereo and arpeggio range |
+| Leaning in | Drier, warmer, closer; quartal chords |
+| Moving | Chords every 2 beats instead of 8, a denser arpeggio, more detuning |
+| Heart speeding up, slowing | The key moves up or down by fifths; brighter or darker, the hall longer as it slows |
+| Stillness after moving | Tension built over about 12 s lets go: the harmony comes home, the hall opens, bells rise |
+
+Chords are stacked from the key's mode (maj9, min9, 6/9, 9sus, add9,
+quartal). Four voices glide to the next chord by the shortest way, without
+minor ninths. At rest the key still wanders, by a random walk.
+
+The master follows petrograph's chain: compressor (−14 dB, 3.5:1, 20 dB
+knee, 3.8/180 ms), a small room (17.4 ms predelay, its EQ), tape (head
+bump, tanh, top roll-off), then a limiter instead of loudnorm, near −16
+LUFS. For phones and laptops it adds harmonics of the lowest band, keeps
+the low end in the centre, and the kick has a knock and a click.
+
+Timing: `getOutputTimestamp` maps the beat to audio time, and the limiter's
+6 ms of look-ahead is taken off. Recorded from the engine in Chrome
+(`test/sound.mjs`), kicks start within 0.4 ms of the time asked for on
+average, each within 2 ms of the others. A speaker's own delay beyond what
+the browser reports (Bluetooth) is not included; the TAPS row shows it.
 
 ### Model
 
@@ -250,7 +310,8 @@ the output, which puts its peaks near the trough of PURE's finger PPG
 
 ```
 npm install                                   # Playwright, for the browser test only
-npm test                                      # Node: golden vectors, ME-rPPG parity, crop, window, filter, fusion, blinks
+npm test                                      # Node: golden vectors, ME-rPPG parity, crop, window, filter, fusion, blinks, harmony, gestures
+node test/sound.mjs                           # the sound engine in Chrome, recorded: kick timing, loudness, peaks (needs ffmpeg)
 node test/make-y4m.mjs [--variant blink]      # the synthetic face as a fake-camera video (about 200 MB, not committed)
 node test/browser.mjs [--variant blink]       # the page in Chrome on that video
 node test/verify-vendor.mjs                   # vendored files against their hashes
@@ -325,5 +386,8 @@ GPL-3.0, inherited from heartbeat-js. See [LICENSE](LICENSE).
 `state.json` by `tools/import-merppg.mjs`.
 
 Vendored: MediaPipe Tasks Vision 1.0.1 and the face landmarker model
-(Apache-2.0), ONNX Runtime Web 1.30.0 (MIT), Tone.js 15.1.22 (MIT).
+(Apache-2.0), the pose landmarker lite model (Apache-2.0), ONNX Runtime
+Web 1.30.0 (MIT), SuperSonic 0.107.1 (AGPL-3.0-or-later, Sam Aaron; includes
+SuperCollider's scsynth, GPL). With SuperSonic the page as a whole is under
+AGPL terms: whoever uses the site must be offered its source.
 `test/fixtures/video/portrait.jpg` is CC0.

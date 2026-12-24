@@ -63,8 +63,9 @@ export class View {
     }
   }
 
-  // ME-rPPG's face box over the video, and its 36×36 input
-  face({box, input}) {
+  // ME-rPPG's face box over the video, a square on each hand seen, and the
+  // model's 36×36 input
+  face({box, input}, hands) {
     const {ctx, w, h} = fit(this.overlay);
     ctx.clearRect(0, 0, w, h);
     if (box) {
@@ -74,6 +75,7 @@ export class View {
       ctx.strokeStyle = FG;
       ctx.lineWidth = 3;
       ctx.strokeRect(ox + box.x * s, oy + box.y * s, box.w * s, box.h * s);
+      for (const p of hands ?? []) if (p) ctx.strokeRect(ox + p.x * box.frameW * s - 12, oy + p.y * box.frameH * s - 12, 24, 24);
     }
     if (input) {
       const img = this.cropImage ??= this.cropCtx.createImageData(MODEL_SIZE, MODEL_SIZE);

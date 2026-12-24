@@ -1,0 +1,118 @@
+// Body gestures from pose landmarks (pose-worker.js), the face's size and
+// the picture's motion, as slow 0..1 controls for the music. Pure module.
+//
+//   near    hands by the head (both count more than one)
+//   raised  hands above the shoulders, 1 well overhead
+//   spread  distance between the hands, 0 together, 1 arms wide
+//   lean    −1 leaning back, +1 leaning in, against your usual distance
+//   motion  how much of the picture is moving
+//   brow    +1 eyebrows raised, −1 drawn down in a frown, against your own
+//           resting face
+//
+// Distances are in shoulder widths, so they hold at any distance from the
+// camera. Hands out of the picture count as at rest, not as a gesture.
+//
+// SPDX-License-Identifier: GPL-3.0-only
+
+// MediaPipe pose landmarks
+const NOSE = 0, EARS = [7, 8], SHOULDERS = [11, 12], WRISTS = [15, 16], INDEXES = [19, 20];
+const VISIBLE = 0.5;
+export const REST = Object.freeze({near: 0, raised: 0, spread: 0.3, lean: 0, motion: 0, brow: 0});
+// Seconds to follow a gesture, and to let go of it
+const ATTACK_S = {near: 0.35, raised: 0.35, spread: 0.5, lean: 0.6, motion: 0.25, brow: 0.08};
+const RELEASE_S = {near: 1.2, raised: 1.2, spread: 1.2, lean: 1.2, motion: 1.6, brow: 0.4};
+const LEAN_BASE_S = 45;          // your usual distance is relearned this slowly
+const LEAN_FULL = 0.35;          // the face this much larger is fully leaned in
+const MOTION_FLOOR_S = 20;       // the camera's own noise, learned from quiet moments
+const MOTION_FULL = 9;           // mean grey-level change per frame pair above it
+// Brow scores rest anywhere from 0 to 0.8, by person: the resting face is
+// the mean of the first seconds, then relearned slowly, slower while the
+// brows are away from it
+const BROW_BASE_S = 20, BROW_HELD_S = 90;
+const BROW_UP = [0.1, 0.4], BROW_DOWN = [0.18, 0.45];   // above rest: where it starts and is full
+const FLASH_AT = 0.5, FLASH_REARM = 0.2;
+
+export const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
+export const ramp = (v, from, to) => clamp((v - from) / (to - from));
+const smooth = u => u * u * (3 - 2 * u);
+const mean = (a, b) => ({x: (a.x + b.x) / 2, y: (a.y + b.y) / 2});
+
+// One pose (33 landmarks, normalized to the frame) → {near, raised, spread,
+// hands: [{x, y} | null, …]} or null without shoulders. aspect: width / height
+export function poseFeatures(lm, aspect) {
+  const p = i => ({x: lm[i].x * aspect, y: lm[i].y});
+  const seen = i => (lm[i].visibility ?? 1) >= VISIBLE;
+  if (!lm?.length || !SHOULDERS.every(seen)) return null;
+  const [l, r] = SHOULDERS.map(p), width = Math.hypot(l.x - r.x, l.y - r.y);
+  if (width < 0.03) return null;
+  const head = EARS.every(seen) ? mean(p(EARS[0]), p(EARS[1])) : p(NOSE), line = (l.y + r.y) / 2;
+  const inFrame = i => lm[i].x > -0.05 && lm[i].x < 1.05 && lm[i].y > -0.05 && lm[i].y < 1.02;
+  const hands = WRISTS.map((w, k) => seen(w) && inFrame(w) ? mean(p(w), p(INDEXES[k])) : null);
+  const each = f => hands.map(h => h ? f(h) : 0);
+  const both = ([a, b]) => clamp(0.65 * Math.max(a, b) + 0.35 * Math.min(a, b));
+  return {
+    near: both(each(h => smooth(1 - ramp(Math.hypot(h.x - head.x, h.y - head.y) / width, 0.5, 1.05)))),
+    raised: both(each(h => ramp((line - h.y) / width, 0, 1.3))),
+    spread: hands.every(Boolean) ? ramp(Math.hypot(hands[0].x - hands[1].x, hands[0].y - hands[1].y) / width, 0.3, 2.8) : REST.spread,
+    hands: hands.map(h => h && {x: h.x / aspect, y: h.y}),
+  };
+}
+
+export class Gestures {
+  constructor() {
+    this.value = {...REST};
+    this.target = {...REST};
+    this.base = null;            // usual face height
+    this.floor = null;           // the picture's change when nothing moves
+    this.t = null;
+    this.brows = null;           // resting {up, down, s: seconds seen}
+    this.armed = true;
+    this.flashes = 0;            // times the eyebrows went up
+  }
+
+  // Face height as a share of the frame's, or null
+  face(height, dtS = 1 / 30) {
+    if (!(height > 0)) { this.target.lean = 0; return; }
+    this.base ??= height;
+    this.base += (height - this.base) * Math.min(1, dtS / LEAN_BASE_S);
+    this.target.lean = clamp((height / this.base - 1) / LEAN_FULL, -1, 1);
+  }
+
+  // The face worker's brow scores {up, down}, or null. Not while the eyes
+  // are closing or closed: a blink drags the brow scores along
+  brow(scores, blinking, dtS = 1 / 30) {
+    if (!scores) { this.target.brow = 0; return; }
+    if (blinking) return;
+    const r = this.brows ??= {...scores, s: 0};
+    r.s += dtS;
+    const v = ramp(scores.up - r.up, ...BROW_UP) - ramp(scores.down - r.down, ...BROW_DOWN);
+    const a = Math.min(1, dtS / (v && r.s > 1 ? BROW_HELD_S : Math.min(r.s, BROW_BASE_S)));
+    r.up += (scores.up - r.up) * a;
+    r.down += (scores.down - r.down) * a;
+    this.target.brow = r.s < 1 ? 0 : v;
+  }
+
+  // One result of the pose worker: features or null, diff = mean grey-level
+  // change since its last frame
+  pose(features, diff) {
+    for (const k of ['near', 'raised', 'spread']) this.target[k] = features ? features[k] : REST[k];
+    if (!Number.isFinite(diff)) return;
+    this.floor ??= diff;
+    this.floor = diff < this.floor ? diff : this.floor + (diff - this.floor) / (MOTION_FLOOR_S * 12);
+    this.target.motion = Math.sqrt(ramp(diff - this.floor, 0.4, MOTION_FULL));
+  }
+
+  // Move towards the targets; call at any rate
+  step(now) {
+    const dt = this.t === null ? 0 : Math.min(0.25, (now - this.t) / 1000);
+    this.t = now;
+    for (const k of Object.keys(REST)) {
+      const d = this.target[k] - this.value[k];
+      const away = Math.abs(this.target[k] - REST[k]) > Math.abs(this.value[k] - REST[k]);
+      this.value[k] += d * (1 - Math.exp(-dt / (away ? ATTACK_S : RELEASE_S)[k]));
+    }
+    if (this.armed && this.value.brow > FLASH_AT) [this.armed, this.flashes] = [false, this.flashes + 1];
+    else if (this.value.brow < FLASH_REARM) this.armed = true;
+    return this.value;
+  }
+}

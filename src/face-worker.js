@@ -2,9 +2,11 @@
 //   - ME-rPPG's input: the bounding box of the face mesh, cut at full
 //     resolution and area-averaged to 36×36 RGB in [0, 1], as ME-rPPG's
 //     main.py, from this frame's landmarks (unsmoothed, as there);
-//   - each eye's openness for blinks.js, and the mouth's aspect ratio.
-// IMAGE mode: VIDEO mode smooths the landmarks over time, which held the
-// eye aspect ratio a frame behind painted lids, for 2 ms less per frame.
+//   - each eye's openness for blinks.js and the eyebrows for gestures.js,
+//     from the landmarker's blendshape scores (0.5 ms a frame), and the
+//     mouth's aspect ratio.
+// IMAGE mode: VIDEO mode smooths the landmarks over time, a frame behind
+// a closing lid, for 2 ms less per frame.
 //
 // SPDX-License-Identifier: GPL-3.0-only
 
@@ -15,22 +17,11 @@ const WASM = new URL('../vendor/tasks-vision@1.0.1/wasm', import.meta.url).href;
 const MODEL = new URL('../vendor/face_landmarker@1/face_landmarker.task', import.meta.url).href;
 const MESH_POINTS = 468;
 
-// Eye Aspect Ratio landmarks (Soukupová & Čech 2016): corner, upper lid,
-// upper lid, corner, lower lid, lower lid. Sides are the person's own; in
-// an unmirrored camera frame their right eye is on the image's left.
-const EYES = {
-  right: [33, 160, 158, 133, 153, 144],
-  left: [362, 385, 387, 263, 373, 380],
-};
-
 // Mouth: inner lips (upper, lower) and corners (left, right)
 const MOUTH = [13, 14, 61, 291];
 
-// (|p2 − p6| + |p3 − p5|) / (2 |p1 − p4|), in pixels so the aspect is true
-function aspectRatio(points, [p1, p2, p3, p4, p5, p6], w, h) {
-  const d = (a, b) => Math.hypot((points[a].x - points[b].x) * w, (points[a].y - points[b].y) * h);
-  return (d(p2, p6) + d(p3, p5)) / (2 * d(p1, p4));
-}
+// The blendshape scores used, 0..1. Sides are the person's own
+const SCORES = ['eyeBlinkLeft', 'eyeBlinkRight', 'browInnerUp', 'browOuterUpLeft', 'browOuterUpRight', 'browDownLeft', 'browDownRight'];
 
 let landmarker = null;
 const whole = new OffscreenCanvas(1, 1), wholeCtx = whole.getContext('2d', {willReadFrequently: true});
@@ -40,7 +31,8 @@ self.onmessage = async ({data}) => {
     try {
       const fileset = await FilesetResolver.forVisionTasks(WASM, true);
       landmarker = await FaceLandmarker.createFromOptions(fileset, {
-        baseOptions: {modelAssetPath: MODEL, delegate: 'CPU'}, runningMode: 'IMAGE', numFaces: 1});
+        baseOptions: {modelAssetPath: MODEL, delegate: 'CPU'}, runningMode: 'IMAGE', numFaces: 1,
+        outputFaceBlendshapes: true});
       self.postMessage({type: 'ready'});
     } catch (e) {
       self.postMessage({type: 'error', message: String(e?.message || e)});
@@ -55,10 +47,15 @@ self.onmessage = async ({data}) => {
 };
 
 function process(bitmap) {
-  const face = landmarker.detect(bitmap).faceLandmarks[0];
-  if (!face) return {input: null, ear: null, mar: null};
+  const found = landmarker.detect(bitmap), face = found.faceLandmarks[0];
+  if (!face) return {input: null, eyes: null, brows: null, mar: null};
   const {width: w, height: h} = bitmap;
-  const ear = {left: aspectRatio(face, EYES.left, w, h), right: aspectRatio(face, EYES.right, w, h)};
+  const score = {};
+  for (const c of found.faceBlendshapes[0].categories) if (SCORES.includes(c.categoryName)) score[c.categoryName] = c.score;
+  const eyes = {left: 1 - score.eyeBlinkLeft, right: 1 - score.eyeBlinkRight};
+  // Raised by the inner or the outer ends, whichever is higher; drawn down in a frown
+  const brows = {up: Math.max(score.browInnerUp, (score.browOuterUpLeft + score.browOuterUpRight) / 2),
+    down: (score.browDownLeft + score.browDownRight) / 2};
   const d = (a, b) => Math.hypot((face[a].x - face[b].x) * w, (face[a].y - face[b].y) * h);
   const mar = d(MOUTH[0], MOUTH[1]) / d(MOUTH[2], MOUTH[3]);    // lip gap / mouth width
   // ME-rPPG: the face mesh's bounding box at full resolution, area-averaged
@@ -69,5 +66,5 @@ function process(bitmap) {
     wholeCtx.drawImage(bitmap, fb.x, fb.y, fb.w, fb.h, 0, 0, fb.w, fb.h);
     input = areaResize(wholeCtx.getImageData(0, 0, fb.w, fb.h).data, fb.w, fb.h);
   }
-  return {input, ear, mar, box: fb && {...fb, frameW: w, frameH: h}};
+  return {input, eyes, brows, mar, box: fb && {...fb, frameW: w, frameH: h}};
 }

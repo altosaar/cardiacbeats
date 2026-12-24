@@ -5,6 +5,7 @@
   "description": "Dev tooling only: the page itself has no build step and no npm dependencies",
   "scripts": {
     "serve": "node test/serve.mjs",
+    "synths": "/Applications/SuperCollider.app/Contents/MacOS/sclang synth/cardiacbeats.scd",
     "test": "node --test test/*.test.mjs",
     "test:browser": "node test/browser.mjs",
     "deploy": "rm -rf .deploy && mkdir .deploy && git archive HEAD | tar -x -C .deploy && npx wrangler pages deploy .deploy --project-name cardiacbeats --branch main --commit-hash $(git rev-parse HEAD) --commit-message \"$(git log -1 --format=%s)\""

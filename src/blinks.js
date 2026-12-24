@@ -1,33 +1,34 @@
 // Blink detector (A16): each eye's openness per frame in, `close` and
 // `open` events out. Pure: times are passed in.
 //
-// Openness is the Eye Aspect Ratio (Soukupová & Čech 2016) or 1 − the
-// landmarker's eyeBlink score. Each eye is divided by its own open-eye
-// baseline, since absolute EAR varies with eye shape and glasses. A close
-// fires on the first frame the eye has lost a good part of its mean
-// openness of the last 100 ms: the onset of the blink, not the closed eye,
-// and from any level (a blink while looking down counts). Looking down
-// closes the eye too slowly to fire, and the fall must stand well clear of
-// the eye's own frame-to-frame jitter.
+// Openness is 1 − the landmarker's eyeBlink score (the page), or the Eye
+// Aspect Ratio (Soukupová & Čech 2016). Each eye is divided by its own
+// open-eye baseline. An eye's fall is what it has lost of its mean openness
+// of the last 100 ms, so an onset counts from any level (a blink while
+// looking down), and looking down is too slow to.
+//
+// A blink is judged on the two eyes' mean fall: their noise averages out,
+// and light blinks stay apart from glances and head turns. A wink is
+// the gap between them, one eye falling while the other keeps still, and is
+// held a frame to see whether the other follows after all.
 //
 //   const blinks = new BlinkDetector();
 //   for (const e of blinks.push(tCapture, {left, right})) ...   // null: no face
 //
 // Events: {type: 'close' | 'open', eyes: 'both' | 'left' | 'right', t,
 // level (lowest openness), durationMs (open only)}; t is the frame the
-// close was seen in. A lone eye's close is sent one frame later, once the
-// other eye has had a frame to follow (a blink) or not (a wink). Sides are
-// the person's own.
+// close was seen in. Sides are the person's own.
 
 export const BLINK_DEFAULTS = {
   windowMs: 100,      // the fall is measured from the mean of this window
-  closeFall: 0.25,    // a close loses at least this fraction of the window's mean...
-  closeLevel: 0.8,    // ...to below this many baselines
-  jitterK: 5,         // and at least this many jitter sds
-  openRise: 0.25,     // reopening rises this far above the window's mean (baselines),
-  openLevel: 0.9,     // or is back above this, however slowly
+  blinkFall: 0.18,    // a blink: the eyes' mean fall is at least this...
+  winkGap: 0.2,       // a wink: one eye falls at least this much more than the other...
+  pairFall: 0.4,      // ...whose fall is less than this share of its
+  closeLevel: 0.92,   // a closing eye is below this many baselines
+  jitterK: 5,         // and falls by at least this many jitter sds
+  openRise: 0.15,     // reopening rises this far above the window's mean (baselines),
+  openLevel: 0.95,    // or is back above this, however slowly
   refractoryMs: 150,
-  pairFall: 0.5,      // the other eye is closing too if it fell this fraction of its threshold
   baselineMs: 2000,   // baseline and jitter time constant, while the eye is open
   gapMs: 250,         // a longer gap between frames starts each eye over
 };
@@ -35,7 +36,8 @@ export const BLINK_DEFAULTS = {
 const SIDES = ['left', 'right'];
 
 function newEye() {
-  return {base: null, n: 1, t: null, recent: [], jitterVar: 0, closed: false, tClose: -Infinity, low: 1, group: null};
+  return {base: null, n: 1, t: null, recent: [], jitterVar: 0, closed: false, tClose: -Infinity, low: 1, group: null,
+    fall: 0, noise: 0, ready: false};
 }
 
 export class BlinkDetector {
@@ -68,30 +70,26 @@ export class BlinkDetector {
       this.pending = null;
       return [];
     }
-    const fired = {};
+    const o = this.options, fired = {}, out = [];
     for (const side of SIDES) fired[side] = this.update(this.eyes[side], t, sample[side]);
-    const out = [];
-    const other = side => side === 'left' ? 'right' : 'left';
-    // Last frame's lone close: a blink if the other eye has followed, else a wink
+    const {left, right} = this.eyes;
     const p = this.pending;
     this.pending = null;
     if (p) {
-      const followed = fired[other(p.side)] === 'close';
-      if (followed) fired[other(p.side)] = null;
+      // Last frame's lone close: a blink if the other eye has followed, else a wink
+      const mine = this.eyes[p.side], other = this.eyes[p.side === 'left' ? 'right' : 'left'];
+      const followed = !other.closed && other.fall >= o.pairFall * Math.max(mine.fall, p.fall);
+      if (followed) this.close(other, t);
       this.emitClose(out, followed ? SIDES : [p.side], p.t);
-    }
-    const closing = SIDES.filter(s => fired[s] === 'close');
-    if (closing.length === 2) {
-      this.emitClose(out, closing, t);
-    } else if (closing.length === 1) {
-      // Both at once if the other eye is well on its way down; otherwise
-      // wait one frame to tell a wink from a blink
-      const o = this.eyes[other(closing[0])];
-      if (!o.closed && o.fall >= this.options.pairFall * o.threshold) {
-        this.close(o, t);
+    } else if (!left.closed && !right.closed) {
+      const [less, more] = left.fall < right.fall ? [left, right] : [right, left];
+      const paired = less.fall >= o.pairFall * more.fall;
+      if (paired && left.ready && right.ready && (left.fall + right.fall) / 2 >= Math.max(o.blinkFall, (left.noise + right.noise) / 2)) {
+        for (const e of [left, right]) this.close(e, t);
         this.emitClose(out, SIDES, t);
-      } else {
-        this.pending = {side: closing[0], t};
+      } else if (!paired && more.ready && more.fall - Math.max(0, less.fall) >= Math.max(o.winkGap, more.noise)) {
+        this.close(more, t);
+        this.pending = {side: more === left ? 'left' : 'right', t, fall: more.fall};
       }
     }
     // The first eye of a group to reopen opens it
@@ -99,6 +97,8 @@ export class BlinkDetector {
       const g = fired[side] === 'open' && this.eyes[side].group;
       if (!g || g.opened) continue;
       g.opened = true;
+      // Both eyes of a blink are ready for the next one together
+      for (const s of SIDES) if (this.eyes[s].group === g) this.eyes[s].closed = false;
       out.push({type: 'open', eyes: g.eyes, t, level: Math.min(...SIDES.filter(s => this.eyes[s].group === g).map(s => this.eyes[s].low)),
         durationMs: t - g.t});
     }
@@ -118,9 +118,10 @@ export class BlinkDetector {
     e.low = e.n;
   }
 
-  // Returns 'close', 'open' or null
+  // Follows one eye; ready: it could close now. Returns 'open' or null
   update(e, t, raw) {
     const o = this.options;
+    e.ready = false;
     if (!(raw >= 0)) return null;
     const fresh = e.t !== null && t > e.t && t - e.t <= o.gapMs;
     if (!fresh) e.recent = [];
@@ -132,14 +133,12 @@ export class BlinkDetector {
     let mean = n;
     if (e.recent.length) mean = e.recent.reduce((a, [, v]) => a + v, 0) / e.recent.length;
     const jitter = Math.sqrt(e.jitterVar / 2);
-    e.threshold = Math.max(o.closeFall, o.jitterK * jitter / mean);
+    e.noise = o.jitterK * jitter / mean;
     e.fall = (mean - n) / mean;
     let event = null;
     if (!e.closed) {
-      if (fresh && e.fall >= e.threshold && n <= o.closeLevel && t - e.tClose >= o.refractoryMs) {
-        this.close(e, t);
-        event = 'close';
-      } else if (fresh && n > o.closeLevel) {
+      e.ready = fresh && n <= o.closeLevel && t - e.tClose >= o.refractoryMs;
+      if (fresh && !(e.ready && e.fall >= o.blinkFall)) {
         // Open eye: follow its baseline and frame-to-frame jitter
         const d = n - e.n, a = Math.min(1, dt / o.baselineMs);
         e.jitterVar += (d * d - e.jitterVar) * a;

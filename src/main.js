@@ -5,9 +5,12 @@
 //     eye openness)
 //     ├─ model-worker: one ME-rPPG step per frame, in order ─► pipeline.js:
 //     │  window ─► stream beats + 10 s windows ─► fusion ─►
-//     │  beatfilter ─► a kick (Tone.js) and a flash per beat
-//     ├─ blinks.js ─► a closed hi-hat per blink, pitched by eye for a wink
-//     └─ mouth aspect ratio ─► a jump tone each time the mouth opens
+//     │  beatfilter ─► conductor.js (chords, arpeggio) ─► sound.js: a kick
+//     │  and a flash per beat, the harmony around it
+//     ├─ blinks.js ─► a bell per blink, by side for a wink
+//     └─ mouth aspect ratio ─► the pad's filter
+//   every 80 ms ─► pose-worker (hands, shoulders, motion) ─► gestures.js ─►
+//     conductor.js: how bright, how fast, how open the harmony is
 //
 // Space (or the TAP button) on each pulse you feel scores tap − kick.
 //
@@ -19,12 +22,16 @@ import {FS} from './signal.js';
 import {GATE} from './fusion.js';
 import {Pipeline} from './pipeline.js';
 import {BlinkDetector} from './blinks.js';
-import {createSound} from './audio.js';
+import {createSound} from './sound.js';
+import {Conductor} from './conductor.js';
+import {Gestures, ramp} from './gestures.js';
 import {View} from './view.js';
 
-// Mouth: open above this lip gap / mouth width, ready again once below
-// the lower one, so one opening plays one tone
-const MOUTH_OPEN = 0.3, MOUTH_CLOSED = 0.15;
+// Mouth: lip gap / mouth width at which the filter starts to open, and is
+// fully open
+const MOUTH_FROM = 0.03, MOUTH_TO = 0.6;
+const POSE_EVERY_MS = 80;        // at least, and twice what a pose takes
+const TIMBRE_MS = 100;
 const SETTLE_MS = 1500;           // auto-exposure settles before it is locked
 const READOUT_MS = 100;
 
@@ -36,13 +43,15 @@ const pipe = new Pipeline({record: true});
 const {filter, fusion, taps, win, marks} = pipe;
 const blinks = new BlinkDetector();
 const blinkCount = {both: 0, left: 0, right: 0};
-const mouth = {mar: NaN, open: false, opens: 0};
+const mouth = {mar: NaN, open: 0};
+const gestures = new Gestures(), conductor = new Conductor();
 
-const perf = {faceMs: NaN, modelMs: NaN, late: 0, frames: 0, dropped: 0, modelErrors: 0};
+const perf = {faceMs: NaN, modelMs: NaN, poseMs: NaN, late: 0, frames: 0, dropped: 0, modelErrors: 0};
 // Face-worker results waiting for ME-rPPG's step on the same frame, oldest first
 const pending = [];
 let started = false, exposure = '-', sound = null, camera = null;
-let faceBusy = false, lastReadout = 0;
+let faceBusy = false, lastReadout = 0, lastTimbre = 0;
+let poseWorker = null, poseReady = false, poseBusy = false, lastPose = -Infinity, hands = null, sure = 0;
 
 const ready = name => worker => new Promise((ok, fail) => worker.addEventListener('message', ({data}) => {
   if (data.type === 'ready') { view.log(`${name} ready${data.threads ? ` (${data.threads} threads)` : ''}`); ok(); }
@@ -61,28 +70,48 @@ function onFrame({captureTime}) {
   faceBusy = true;
   createImageBitmap(view.video).then(bitmap =>
     faceWorker.postMessage({type: 'frame', t: captureTime, bitmap}, [bitmap]));
+  // The pose model takes what time is left: never more than half a core
+  if (poseReady && !poseBusy && captureTime - lastPose >= Math.max(POSE_EVERY_MS, 2 * (perf.poseMs || 0))) {
+    poseBusy = true;
+    lastPose = captureTime;
+    createImageBitmap(view.video, {resizeWidth: 320, resizeQuality: 'low'}).then(bitmap =>
+      poseWorker.postMessage({type: 'frame', t: captureTime, bitmap}, [bitmap]));
+  }
+}
+
+// Gestures are a bonus: without the pose model the page plays on
+function startPose() {
+  poseWorker = new Worker(new URL('./pose-worker.js', import.meta.url), {type: 'module'});
+  poseWorker.addEventListener('message', ({data}) => {
+    if (data.type === 'ready') { poseReady = true; view.log('gestures ready'); }
+    if (data.type === 'error') view.log(`no gestures: ${data.message}`);
+    if (data.type !== 'pose') return;
+    poseBusy = false;
+    perf.poseMs = data.ms;
+    hands = data.features?.hands ?? null;
+    gestures.pose(data.features, data.diff);
+  });
+  poseWorker.postMessage({type: 'init'});
 }
 
 faceWorker.addEventListener('message', ({data}) => {
   if (data.type !== 'sample') return;
   faceBusy = false;
   perf.faceMs = data.ms;
-  view.face(data);
-  // Blinks: a hi-hat as soon as an eye starts to close
-  for (const e of blinks.push(data.t, data.ear ?? null)) {
+  view.face(data, hands);
+  gestures.face(data.box ? data.box.h / data.box.frameH : null);
+  // Blinks: a bell as soon as an eye starts to close
+  for (const e of blinks.push(data.t, data.eyes ?? null)) {
     if (e.type !== 'close') continue;
     blinkCount[e.eyes]++;
-    sound?.hat(e.eyes);
+    sound?.bell(conductor.bell(e.eyes));
   }
-  // Mouth: one jump when it first opens
+  const eyes = blinks.eyes;
+  gestures.brow(data.brows ?? null, eyes.left.closed || eyes.right.closed);
+  // Mouth: the pad's filter, on every frame
   mouth.mar = data.mar ?? NaN;
-  if (!mouth.open && mouth.mar > MOUTH_OPEN) {
-    mouth.open = true;
-    mouth.opens++;
-    sound?.jump();
-  } else if (mouth.open && !(mouth.mar > MOUTH_CLOSED)) {
-    mouth.open = false;
-  }
+  mouth.open = ramp(data.mar ?? 0, MOUTH_FROM, MOUTH_TO);
+  sound?.mouth(mouth.open);
   // ME-rPPG's step on this frame; the pipeline gets its output in order
   pending.push(data.t);
   modelWorker.postMessage({t: data.t, crop: data.input}, data.input ? [data.input.buffer] : []);
@@ -106,9 +135,18 @@ modelWorker.addEventListener('message', ({data}) => {
 function loop() {
   requestAnimationFrame(loop);
   const now = performance.now();
+  const flashes = gestures.flashes, g = gestures.step(now);
+  if (gestures.flashes > flashes) sound?.play(conductor.flash(now + 20));
   for (const tick of pipe.advance(now)) {
-    if (sound?.kick(tick.tPlay)) perf.late++;
+    // How sure the beat is: the filter's next-beat sd, less without a good window
+    const c = filter.state(now), good = pipe.last?.gate.good && c.status === 'tracking';
+    sure += 0.35 * ((good ? 1 : 0.35) * (1 - 0.7 * ramp(c.sigmaPhaseMs, 25, 90)) - sure);
+    if (sound?.play(conductor.beat(tick, sure, g))) perf.late++;
     setTimeout(() => view.flash(), tick.tPlay - performance.now());
+  }
+  if (sound && now - lastTimbre >= TIMBRE_MS) {
+    lastTimbre = now;
+    sound.timbre(conductor.timbre(g));
   }
   view.timeline(now, marks);
   if (now - lastReadout >= READOUT_MS) {
@@ -133,6 +171,7 @@ function status() {
 
 function rows(now) {
   const c = filter.state(now), s = fusion.stats(), t = taps.stats(), last = pipe.last;
+  const h = conductor.harmony.chord, g = gestures.value, pct = v => `${f0(v * 100)} %`;
   const hr = r => r ? `${f1(r.bpm)} BPM   SNR ${f1(r.snrDb)} DB${last.gate.good ? '' : '   NOT GATED'}` : '-';
   return [
     ['STATUS', status()],
@@ -140,9 +179,13 @@ function rows(now) {
     ['BEAT FILTER', c.haveRate ? `${f1(c.bpm)} ± ${f1(c.sigmaBpm)} BPM   NEXT BEAT ± ${f0(c.sigmaPhaseMs)} MS   ${c.status.toUpperCase()}   ${c.beatsUsed} BEATS, ${c.beatsOutliers} OUTLIERS` : 'NO RATE YET'],
     ['BEAT SD', `WINDOW EDGE ${f0(s.sdModel)} MS (${s.nModel})   STREAM ${f0(s.sdStream)} MS (${s.nStream})   STREAM OFFSET ${signed(s.streamOffset)} MS`],
     ['TAPS', t.n ? `${t.n}   TAP - KICK ${signed(t.mean)} ± ${f0(t.sd)} MS   TAP RATE ${f1(t.bpm)} BPM` : 'TAP ON EACH PULSE YOU FEEL'],
-    ['TIMING', `FACE ${f1(perf.faceMs)} MS/FRAME   MODEL ${f1(perf.modelMs)} MS/FRAME   FRAMES DROPPED ${perf.dropped}/${perf.frames}   KICKS LATE ${perf.late}`],
+    ['TIMING', `FACE ${f1(perf.faceMs)} MS/FRAME   MODEL ${f1(perf.modelMs)} MS/FRAME   POSE ${f1(perf.poseMs)} MS   FRAMES DROPPED ${perf.dropped}/${perf.frames}   KICKS LATE ${perf.late}`],
     ['BLINKS', `${blinkCount.both} BLINKS   ${blinkCount.left} LEFT WINKS   ${blinkCount.right} RIGHT WINKS`],
-    ['MOUTH', `${f1(mouth.mar * 100)} % OPEN (TONE ABOVE ${MOUTH_OPEN * 100} %)   ${mouth.opens} OPENINGS`],
+    ['BROWS', `${g.brow > 0.15 ? 'RAISED' : g.brow < -0.15 ? 'FROWN' : 'AT REST'}   ${signed(g.brow * 100)}   ${gestures.flashes} RAISES`],
+    ['MOUTH', `FILTER ${f0(mouth.open * 100)} % OPEN`],
+    ['HARMONY', h ? `${h.name}   IN ${h.key}   ${conductor.beatsPerChord(g)} BEATS PER CHORD` : '-'],
+    ['BODY', `HANDS NEAR HEAD ${pct(g.near)}   RAISED ${pct(g.raised)}   APART ${pct(g.spread)}   LEAN ${signed(g.lean * 100)}   MOTION ${pct(g.motion)}`],
+    ['TENSION', `${pct(conductor.tension)}   HEART ${conductor.trend > 0.15 ? 'QUICKENING' : conductor.trend < -0.15 ? 'SLOWING' : 'STEADY'}   ${conductor.releases} RELEASES`],
     ['CAMERA', `EXPOSURE ${exposure}`],
   ];
 }
@@ -166,7 +209,7 @@ async function lockExposure(track) {
 
 async function start() {
   view.startButton.disabled = true;
-  const audio = createSound(window.Tone);    // inside the click, for autoplay
+  const audio = createSound();    // inside the click, for autoplay
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       video: {width: 640, height: 480, frameRate: 30, facingMode: 'user'}, audio: false});
@@ -185,12 +228,13 @@ async function start() {
   }
   try {
     sound = await audio;
-    view.log('sound on: a kick on each predicted beat from the first few beats on, a hi-hat on each blink, a jump when the mouth opens');
+    view.log('sound on: a kick on each predicted beat, with the harmony around it');
   } catch (e) {
     view.log(`sound off: ${e.message}`);
   }
   started = true;
   frameClock(view.video, onFrame);
+  startPose();
   view.tapButton.disabled = view.resetTapsButton.disabled = view.saveButton.disabled = false;
 }
 
@@ -227,5 +271,9 @@ for (const type of ['keydown', 'keypress', 'keyup']) {
   }, {capture: true, passive: false});
 }
 
-window.cardiacbeats = {pipe, filter, fusion, taps, win, perf, marks, blinks, mouth};   // for the console and tests
+// The display loop, and so the kicks, stop in a hidden tab: so does the rest
+document.addEventListener('visibilitychange', () => sound?.on(!document.hidden));
+
+window.cardiacbeats = {pipe, filter, fusion, taps, win, perf, marks, blinks, mouth, gestures, conductor,
+  get sound() { return sound; }};   // for the console and tests
 requestAnimationFrame(loop);
