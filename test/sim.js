@@ -13,12 +13,14 @@ export function rng(seed) {
 }
 
 // A heart from 65 to 88 BPM over 60 s (from 15 s to 55 s), with 15 ms of
-// beat-to-beat jitter; POS reports each beat 200 ms late, 50 ms after the
-// true time ± 45 ms, missing 15 %; the model's windows every second carry
-// each beat ± 8 ms in the interior, ± 25 ms in the last 3 s. Returns the
+// beat-to-beat jitter; the stream (beats.js) reports each beat 200 ms
+// late, 50 ms after the true time ± 45 ms, missing 15 %; the windows every
+// second carry each beat ± 8 ms in the interior, ± 25 ms in the last 3 s.
+// windowSnrDb: the windows' SNR (below the gate, 1 dB, they and the stream
+// count less, and the stream not at all). Returns the
 // error of the kicks against the nearest true beat: overall (20–69 s),
 // on the ramp and once steady again.
-export function simulate(seed, {filter: filterOpts = {}, jitterMs = 15, posSdMs = 45, posFalse = 0, edgeSdMs = 25, usePos = true} = {}) {
+export function simulate(seed, {filter: filterOpts = {}, jitterMs = 15, streamSdMs = 45, streamFalse = 0, edgeSdMs = 25, windowSnrDb = 5, useStream = true} = {}) {
   const randn = rng(seed);
   const beatsTrue = [];
   for (let t = 0, i = 0; t < 70000; i++) {
@@ -30,9 +32,9 @@ export function simulate(seed, {filter: filterOpts = {}, jitterMs = 15, posSdMs 
   const fusion = createFusion(filter);
   const events = [];
   for (const t of beatsTrue) {
-    if (randn() > -1.04) events.push({at: t + 200, kind: 'pos', beat: {tPeak: t + 50 + posSdMs * randn(), confidence: 0.8}});
-    // Spurious POS peaks: a fraction posFalse of beats get one more, anywhere in the period
-    if (posFalse && Math.abs(randn()) < posFalse * 1.25) { const tf = t + 300 + 400 * Math.abs(randn()) % 500; events.push({at: tf + 200, kind: 'pos', beat: {tPeak: tf, confidence: 0.5}}); }
+    if (randn() > -1.04) events.push({at: t + 200, kind: 'stream', beat: {tPeak: t + 50 + streamSdMs * randn(), confidence: 0.8}});
+    // Spurious stream peaks: a fraction streamFalse of beats get one more, anywhere in the period
+    if (streamFalse && Math.abs(randn()) < streamFalse * 1.25) { const tf = t + 300 + 400 * Math.abs(randn()) % 500; events.push({at: tf + 200, kind: 'stream', beat: {tPeak: tf, confidence: 0.5}}); }
   }
   for (let tEnd = 10000; tEnd < 70000; tEnd += 1000) {
     const t0 = tEnd - (LENGTH - 1) * 1000 / FS;
@@ -44,7 +46,7 @@ export function simulate(seed, {filter: filterOpts = {}, jitterMs = 15, posSdMs 
     });
     const span = inWin.filter(t => t >= t0);
     const bpm = 60000 * (span.length - 1) / (span.at(-1) - span[0]);
-    events.push({at: tEnd + 150, kind: 'window', w: {t0, tEnd, model: {bpm, snrDb: 5, filtered}, pos: {bpm: bpm + 1, snrDb: posFalse ? -2 : 3}}});
+    events.push({at: tEnd + 150, kind: 'window', w: {t0, tEnd, model: {bpm, snrDb: windowSnrDb, filtered}}});
   }
   events.sort((a, b) => a.at - b.at);
   const ticks = [];
@@ -52,7 +54,7 @@ export function simulate(seed, {filter: filterOpts = {}, jitterMs = 15, posSdMs 
   for (let now = 0; now < 70000; now += 1000 / 60) {
     while (e < events.length && events[e].at <= now) {
       const ev = events[e++];
-      if (ev.kind === 'pos') { if (usePos) fusion.onPosBeat(ev.beat); }
+      if (ev.kind === 'stream') { if (useStream) fusion.onStreamBeat(ev.beat); }
       else fusion.onWindow(ev.w);
     }
     for (const tick of filter.advance(now)) ticks.push(tick.tPlay);

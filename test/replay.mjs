@@ -1,10 +1,10 @@
 // Replay a session saved with SAVE SESSION through the page's own pipeline
-// (src/pipeline.js), offline: the same samples (ME-rPPG's output and POS's
-// skin means per frame, as recorded) at the same arrival times, the display
-// loop at 60 Hz. Prints a timeline and scores the kicks against your taps,
-// for the live run and for the replay. Sessions saved by the BeatFormer
-// page (version 1, before ME-rPPG) cannot be replayed here: check out
-// commit 9ce77ee for those.
+// (src/pipeline.js), offline: the same samples (ME-rPPG's output per frame,
+// as recorded) at the same arrival times, the display loop at 60 Hz. Prints
+// a timeline and scores the kicks against your taps, for the live run and
+// for the replay. Version 2 sessions (ME-rPPG + POS, commit bcaa5ef) replay
+// on ME-rPPG alone, so their kicks differ from the live ones; version 1
+// (BeatFormer) sessions replay at commit 9ce77ee.
 //
 // Usage: node test/replay.mjs session.json [--filter hrvMs=20,driftMs=4] [--every 5]
 
@@ -23,10 +23,11 @@ const filterOptions = Object.fromEntries((opt('filter', '') || '').split(',').fi
 const every = Number(opt('every', 5)) * 1000;
 
 const {version, meta, events} = JSON.parse(await readFile(file, 'utf8'));
-if (version !== SESSION_VERSION) {
-  throw new Error(`${file}: session version ${version}; this pipeline replays version ${SESSION_VERSION} ` +
+if (version !== SESSION_VERSION && version !== 2) {
+  throw new Error(`${file}: session version ${version}; this pipeline replays versions 2 and ${SESSION_VERSION} ` +
     '(ME-rPPG). Version 1 sessions (BeatFormer) replay at commit 9ce77ee');
 }
+if (version === 2) console.log('version 2 session (ME-rPPG + POS): POS is ignored, so the replayed kicks differ from the live ones');
 console.log(`${file}: ${events.length} events`, meta?.camera ? JSON.stringify(meta.camera) : '');
 
 const pipe = new Pipeline({filter: filterOptions});
@@ -64,19 +65,19 @@ for (const e of events) {
     for (const tick of pipe.advance(now)) kicks.push(tick.tPlay);
     if (now >= nextRow) {
       const c = pipe.filter.state(now), l = pipe.last, s = pipe.fusion.stats();
-      rows.push([((now - t0) / 1000).toFixed(0), l ? `${f(l.model.bpm)}/${f(l.model.snrDb)}` : '-', l ? `${f(l.pos.bpm)}/${f(l.pos.snrDb)}` : '-',
+      rows.push([((now - t0) / 1000).toFixed(0), l ? `${f(l.model.bpm)}/${f(l.model.snrDb)}` : '-',
         l ? (l.gate.good ? 'good' : 'FAIL') : '-', c.haveRate ? f(c.bpm) : '-', c.haveRate ? f(c.sigmaPhaseMs, 0) : '-',
         c.haveRate ? `${c.beatsUsed}/${c.beatsOutliers}` : '-', f(rate(tapTimes, now - 10000, now)), f(rate(kicks, now - 10000, now)),
-        `${f(s.sdModel, 0)}/${f(s.sdPos, 0)}/${f(s.posOffset, 0)}`]);
+        `${f(s.sdModel, 0)}/${f(s.sdStream, 0)}/${f(s.streamOffset, 0)}`]);
       nextRow += every;
     }
   }
-  if (e.k === 's') pipe.sample(e.t, e.p ? {rppg: e.r, pos: e.p} : null, e.now);
+  if (e.k === 's') pipe.sample(e.t, Number.isFinite(e.r) ? e.r : null, e.now);
   else if (e.k === 't') { pipe.tap(e.t); tapTimes.push(e.t); }
   else if (e.k === 'k') liveKicks.push(e.t);
 }
 
-const head = ['t s', 'ME bpm/snr', 'POS bpm/snr', 'gate', 'filter bpm', '± ms', 'used/outl', 'tap bpm', 'kick bpm', 'sd ME/POS/off'];
+const head = ['t s', 'ME bpm/snr', 'gate', 'filter bpm', '± ms', 'used/outl', 'tap bpm', 'kick bpm', 'sd edge/stream/off'];
 const w = head.map((h, i) => Math.max(h.length, ...rows.map(r => String(r[i]).length)));
 for (const r of [head, ...rows]) console.log(r.map((v, i) => String(v).padStart(w[i])).join('  '));
 const shift = kicks.length && liveKicks.length ? Math.max(...liveKicks.map(k => Math.min(...kicks.map(r => Math.abs(r - k))))) : NaN;

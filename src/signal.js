@@ -2,11 +2,11 @@
 // (scripts/evaluate.py, signal_hr): Tarvainen detrend (λ = 100), 1st-order
 // Butterworth band-pass 0.66–2.5 Hz run forwards and backwards (scipy
 // filtfilt), then the peak of a 2048-bin chirp-z spectrum over the band.
-// Detrend and POS are in dsp.js. Pure module.
+// Detrend is in dsp.js. Pure module.
 //
 // SPDX-License-Identifier: GPL-3.0-only
 
-import {detrend, posWindow} from './dsp.js';
+import {detrend} from './dsp.js';
 
 export const FS = 30;
 export const F_LO = 0.66;
@@ -110,12 +110,6 @@ export function analyse(x) {
   const filtered = bandpass(det);
   const bpm = czHr(filtered);
   return {bpm, snrDb: snrDb(det, bpm), filtered};
-}
-
-// POS over the window (overlap-add, 1.6 s), from the skin means
-export function posSignal(rgb) {
-  const [r, g, b] = [0, 1, 2].map(c => rgb.map(v => v[c]));
-  return posWindow(r, g, b, FS);
 }
 
 // Local maxima of a filtered window at least 0.6 period apart, each timed

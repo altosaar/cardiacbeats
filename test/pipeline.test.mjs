@@ -3,14 +3,14 @@
 // Golden vectors: the signal path from the BeatFormer repo
 // (export/golden_synthetic.json, spec §5), ME-rPPG's crop and output from
 // cv2 and ONNX Runtime (golden_merppg.json, tools/golden-merppg.py); the
-// skin means and the 30 Hz window; and the fusion on a simulated heart
-// whose rate climbs while two noisy sources report its beats.
+// 30 Hz window; and the fusion on a simulated heart whose rate climbs while
+// the window and the stream report its beats.
 
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {detrended, bandpass, czHr, analyse, peaks, FS} from '../src/signal.js';
-import {skinMeans, cropBox, faceBox, areaResize, MODEL_SIZE} from '../src/roi.js';
+import {faceBox, areaResize, MODEL_SIZE} from '../src/roi.js';
 import {createMerppg} from '../src/merppg.js';
 import {SampleWindow, LENGTH} from '../src/window.js';
 import {TapScore} from '../src/taps.js';
@@ -84,38 +84,23 @@ test('face crop: the landmarks bounding box, cv2 INTER_AREA to 36×36', () => {
   assert.deepEqual(box, {x: 50, y: 60, w: 102, h: 140});
 });
 
-test('skin means: the mean colour of the unmasked pixels', () => {
-  // 2 pixels: one masked (0), one skin (10, 20, 30)
-  const m = skinMeans(Uint8ClampedArray.from([0, 0, 0, 255, 10, 20, 30, 255]));
-  assert.deepEqual(m.pos, [10, 20, 30]);
-  assert.equal(m.skin, 0.5);
-});
-
-test('crop box: square of the first frame, ×1.2, inside the frame', () => {
-  const pts = [[100, 100], [199, 249]];
-  const first = {w: 100, h: 150};
-  assert.deepEqual(cropBox(pts, first, 640, 480), {x: 60, y: 85, side: 180});
-  assert.deepEqual(cropBox(pts.map(([x, y]) => [x + 500, y]), first, 640, 480), {x: 460, y: 85, side: 180});
-});
-
 test('window: exact 30 Hz grid from jittered frames, restarts on a gap', () => {
   const w = new SampleWindow();
-  const s = v => ({model: [v], pos: [v, v, v]});
   let t = 1000;
   for (let i = 0; i < 400; i++) {
     t += 1000 / 30 + (i % 2 ? 6 : -6);
-    w.push(t, s(t));
+    w.push(t, t);
   }
   assert.equal(w.t.length, LENGTH);
   assert.ok(Math.abs(w.t[1] - w.t[0] - 1000 / 30) < 1e-9);
-  assert.ok(Math.abs(w.model.at(-1)[0] - w.t.at(-1)) < 1e-6, 'linear in t');
-  assert.equal(w.push(t + 250, s(0)).restarted, true);
+  assert.ok(Math.abs(w.model.at(-1) - w.t.at(-1)) < 1e-6, 'linear in t');
+  assert.equal(w.push(t + 250, 0).restarted, true);
   assert.equal(w.t.length, 1);
 });
 
 test('window: no face for over 0.5 s restarts', () => {
   const w = new SampleWindow();
-  w.push(0, {model: [1], pos: [1, 1, 1]});
+  w.push(0, 1);
   assert.equal(w.push(400, null).restarted, false);
   assert.equal(w.push(600, null).restarted, true);
 });
@@ -201,11 +186,11 @@ test('beat filter: keeps ticking through 20 s without beats, its sd growing', ()
   assert.ok(filter.state(30000).sigmaPhaseMs > filter.state(9000).sigmaPhaseMs);
 });
 
-test('fusion: POS beats alone start the kicks, before any window', () => {
+test('fusion: stream beats alone start the kicks, before any window', () => {
   const filter = createBeatFilter(), fusion = createFusion(filter), ticks = [];
   let next = 0;
   for (let now = 0; now < 8000; now += 1000 / 60) {
-    if (now >= next + 200) { fusion.onPosBeat({tPeak: next}); next += 800; }
+    if (now >= next + 200) { fusion.onStreamBeat({tPeak: next}); next += 800; }
     for (const tick of filter.advance(now)) ticks.push(tick.tPlay);
   }
   assert.ok(ticks.length >= 5 && ticks[0] < 4000, `${ticks.length} kicks, first at ${ticks[0]}`);
@@ -218,22 +203,28 @@ test('fusion on a simulated heart: kicks land on the beats while the rate climbs
   for (const seed of [1, 2, 3]) {
     const r = simulate(seed);
     console.log(`seed ${seed}: kick − beat ${r.mean.toFixed(1)} ± ${r.sd.toFixed(1)} ms over ${r.n} kicks ` +
-      `(ramp ${r.ramp.mean.toFixed(0)} ± ${r.ramp.sd.toFixed(0)}); sd model edge ${r.stats.sdModel.toFixed(0)} ms, ` +
-      `POS ${r.stats.sdPos.toFixed(0)} ms, POS offset ${r.stats.posOffset.toFixed(0)} ms`);
+      `(ramp ${r.ramp.mean.toFixed(0)} ± ${r.ramp.sd.toFixed(0)}); sd window edge ${r.stats.sdModel.toFixed(0)} ms, ` +
+      `stream ${r.stats.sdStream.toFixed(0)} ms, stream offset ${r.stats.streamOffset.toFixed(0)} ms`);
     assert.ok(Math.abs(r.mean) < 20, `mean ${r.mean}`);
     assert.ok(r.sd < 65, `sd ${r.sd}`);
-    assert.ok(Math.abs(r.stats.posOffset - 50) < 15, `offset ${r.stats.posOffset}`);
-    assert.ok(Math.abs(r.stats.sdModel - 25) < 10 && Math.abs(r.stats.sdPos - 45) < 22, 'learned sds');
+    assert.ok(Math.abs(r.stats.streamOffset - 50) < 15, `offset ${r.stats.streamOffset}`);
+    assert.ok(Math.abs(r.stats.sdModel - 25) < 10 && Math.abs(r.stats.sdStream - 45) < 22, 'learned sds');
   }
 });
 
-// A webcam session showed long gaps in the kicks: noisy POS with spurious
-// peaks poisoned the filter and the scheduler skipped beats when the
-// estimate jumped. Before the fixes these missed 9–92 % of beats
-test('fusion on a simulated heart with poor POS: no gaps in the kicks', () => {
-  for (const [name, o] of [['noisy POS', {posSdMs: 80}], ['spurious POS peaks', {posSdMs: 80, posFalse: 0.4}]]) {
+// A webcam session showed long gaps in the kicks: a noisy stream (then
+// POS) with spurious peaks poisoned the filter and the scheduler skipped
+// beats when the estimate jumped. Before the fixes these missed 9–92 % of
+// beats. A weak window (below the gate) turns the stream off; so does a
+// stream whose beats stop matching a good window's (40 % spurious peaks:
+// 11–23 % of beats missed while it was used). A noisy stream stays on
+test('fusion on a simulated heart with a poor stream: no gaps in the kicks', () => {
+  for (const [name, o, on] of [['noisy stream', {streamSdMs: 80}, true],
+    ['spurious peaks, weak window', {streamSdMs: 80, streamFalse: 0.4, windowSnrDb: 0}, false],
+    ['spurious peaks, good window', {streamSdMs: 80, streamFalse: 0.4}, false]]) {
     for (const seed of [1, 2, 3]) {
       const r = simulate(seed, o);
+      assert.equal(r.stats.streamUsable, on, `${name}, seed ${seed}: stream ${on ? 'off' : 'on'} (match ${r.stats.streamMatch.toFixed(2)})`);
       assert.ok(r.missed < 0.1, `${name}, seed ${seed}: ${(100 * r.missed).toFixed(0)} % of beats without a kick`);
       assert.ok(r.sd < 90, `${name}, seed ${seed}: sd ${r.sd.toFixed(0)}`);
     }

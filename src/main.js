@@ -2,9 +2,9 @@
 // glue around pipeline.js, which holds the signal path.
 //
 //   camera frame (capture.js) ─► face-worker (landmarks, 36×36 face crop,
-//     skin means, eye openness)
+//     eye openness)
 //     ├─ model-worker: one ME-rPPG step per frame, in order ─► pipeline.js:
-//     │  window ─► POS beats + ME-rPPG and POS windows ─► fusion ─►
+//     │  window ─► stream beats + 10 s windows ─► fusion ─►
 //     │  beatfilter ─► a kick (Tone.js) and a flash per beat
 //     ├─ blinks.js ─► a closed hi-hat per blink, pitched by eye for a wink
 //     └─ mouth aspect ratio ─► a jump tone each time the mouth opens
@@ -83,8 +83,8 @@ faceWorker.addEventListener('message', ({data}) => {
   } else if (mouth.open && !(mouth.mar > MOUTH_CLOSED)) {
     mouth.open = false;
   }
-  // ME-rPPG's step on this frame; the sample goes to the pipeline with its output
-  pending.push({t: data.t, pos: data.pos});
+  // ME-rPPG's step on this frame; the pipeline gets its output in order
+  pending.push(data.t);
   modelWorker.postMessage({t: data.t, crop: data.input}, data.input ? [data.input.buffer] : []);
 });
 
@@ -92,13 +92,11 @@ faceWorker.addEventListener('message', ({data}) => {
 
 modelWorker.addEventListener('message', ({data}) => {
   if (data.type !== 'rppg') return;
-  const frame = pending.shift();
-  if (!frame || frame.t !== data.t) throw new Error('model output out of order');
+  const t = pending.shift();
+  if (t !== data.t) throw new Error('model output out of order');
   if (data.error && !perf.modelErrors++) view.log(`me-rppg: ${data.error}`);
   if (Number.isFinite(data.ms)) perf.modelMs = data.ms;
-  const sample = frame.pos && Number.isFinite(data.rppg) ? {rppg: data.rppg, pos: frame.pos} : null;
-  if (pipe.sample(frame.t, sample, performance.now())) {
-    faceWorker.postMessage({type: 'reset'});
+  if (pipe.sample(t, Number.isFinite(data.rppg) ? data.rppg : null, performance.now())) {
     view.log('face lost or frames dropped: the 10 s window and ME-rPPG start over, the beat filter coasts');
   }
 });
@@ -139,9 +137,8 @@ function rows(now) {
   return [
     ['STATUS', status()],
     ['ME-RPPG', hr(last?.model)],
-    ['POS', hr(last?.pos)],
     ['BEAT FILTER', c.haveRate ? `${f1(c.bpm)} ± ${f1(c.sigmaBpm)} BPM   NEXT BEAT ± ${f0(c.sigmaPhaseMs)} MS   ${c.status.toUpperCase()}   ${c.beatsUsed} BEATS, ${c.beatsOutliers} OUTLIERS` : 'NO RATE YET'],
-    ['BEAT SD', `MODEL EDGE ${f0(s.sdModel)} MS (${s.nModel})   POS ${f0(s.sdPos)} MS (${s.nPos})   POS OFFSET ${signed(s.posOffset)} MS`],
+    ['BEAT SD', `WINDOW EDGE ${f0(s.sdModel)} MS (${s.nModel})   STREAM ${f0(s.sdStream)} MS (${s.nStream})   STREAM OFFSET ${signed(s.streamOffset)} MS`],
     ['TAPS', t.n ? `${t.n}   TAP - KICK ${signed(t.mean)} ± ${f0(t.sd)} MS   TAP RATE ${f1(t.bpm)} BPM` : 'TAP ON EACH PULSE YOU FEEL'],
     ['TIMING', `FACE ${f1(perf.faceMs)} MS/FRAME   MODEL ${f1(perf.modelMs)} MS/FRAME   FRAMES DROPPED ${perf.dropped}/${perf.frames}   KICKS LATE ${perf.late}`],
     ['BLINKS', `${blinkCount.both} BLINKS   ${blinkCount.left} LEFT WINKS   ${blinkCount.right} RIGHT WINKS`],

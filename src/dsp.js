@@ -1,11 +1,7 @@
-// rPPG signal processing: pure functions on typed arrays, deterministic in
-// every browser. Smoothness-priors detrending, and POS (Wang et al. 2017)
-// over a window and as a streaming sample.
+// Smoothness-priors detrending, a pure function on typed arrays,
+// deterministic in every browser.
 //
 // SPDX-License-Identifier: GPL-3.0-only
-
-// POS: s1 = G − B, s2 = G + B − 2R
-const PAIR = (R, G, B) => [G - B, G + B - 2 * R];
 
 // Smoothness-priors detrending (Tarvainen et al. 2002):
 // x ← x − (I + λ²DᵀD)⁻¹x, with D the second-difference operator. The
@@ -51,47 +47,4 @@ function detrendScratch(n) {
   let s = detrendScratches.get(n);
   if (!s) detrendScratches.set(n, s = Object.fromEntries(['a0', 'a1', 'a2', 'd', 'e', 'f', 'z'].map(k => [k, new Float64Array(n)])));
   return s;
-}
-
-// POS over a window: in windows of l
-// samples, normalize each channel by its mean, project to two signals and
-// combine them with α = σ(s1)/σ(s2); overlap-add the zero-mean result
-export function posWindow(r, g, b, fs) {
-  const n = r.length, l = Math.max(2, Math.round(1.6 * fs)), h = new Float64Array(n);
-  const s1 = new Float64Array(l), s2 = new Float64Array(l);
-  for (let m = 0; m + l <= n; m++) {
-    let mr = 0, mg = 0, mb = 0;
-    for (let i = m; i < m + l; i++) { mr += r[i]; mg += g[i]; mb += b[i]; }
-    mr /= l; mg /= l; mb /= l;
-    for (let i = 0; i < l; i++) [s1[i], s2[i]] = PAIR(r[m + i] / mr, g[m + i] / mg, b[m + i] / mb);
-    const alpha = sd(s1) / (sd(s2) || 1);
-    let mean = 0;
-    for (let i = 0; i < l; i++) mean += s1[i] + alpha * s2[i];
-    mean /= l;
-    for (let i = 0; i < l; i++) h[m + i] += s1[i] + alpha * s2[i] - mean;
-  }
-  return h;
-}
-
-// The newest sample of POS for the streaming beat detector: projected over
-// the last 1.6 s (a causal version of the overlap-add)
-export function posLatest(rgb, fs) {
-  const n = rgb.length;
-  const l = Math.min(n, Math.max(2, Math.round(1.6 * fs)));
-  const mean = [0, 0, 0];
-  for (let i = n - l; i < n; i++) for (let c = 0; c < 3; c++) mean[c] += rgb[i][c] / l;
-  const s1 = new Float64Array(l), s2 = new Float64Array(l);
-  for (let i = 0; i < l; i++) {
-    const v = rgb[n - l + i];
-    [s1[i], s2[i]] = PAIR(v[0] / mean[0], v[1] / mean[1], v[2] / mean[2]);
-  }
-  return s1[l - 1] + sd(s1) / (sd(s2) || 1) * s2[l - 1];
-}
-
-function sd(x) {
-  let m = 0, v = 0;
-  for (const a of x) m += a;
-  m /= x.length;
-  for (const a of x) v += (a - m) ** 2;
-  return Math.sqrt(v / x.length);
 }

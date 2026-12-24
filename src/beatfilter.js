@@ -91,7 +91,11 @@ export function createBeatFilter(options = {}) {
     meas.sort((a, b) => a.t - b.t);
     const newest = meas.at(-1).t;
     meas = meas.filter(m => m.t >= newest - opt.historyMs);
-    const guess = prior?.T ?? est?.x[1] ?? medianInterval();
+    // Without a spectral rate, the measurements' own median interval comes
+    // before the last estimate: when a failed window takes back a source's
+    // spurious beats, a period halved by them would otherwise stick (on the
+    // simulated heart with weak windows, kicks at twice the heart rate)
+    const guess = prior?.T ?? medianInterval() ?? est?.x[1];
     if (!guess) return;
 
     // Measurements of the same beat, merged by inverse variance
