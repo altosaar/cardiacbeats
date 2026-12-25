@@ -88,7 +88,8 @@ falling; the next pinch needs it to rise by 0.1 first. So small pinches
 count, however far the hand opens between them, and however it is turned.
 The pinch is timed halfway between the last two falling frames (within
 17 ms). Hands are followed from frame to frame by where they are, and
-watched on every frame until 1.5 s after one was last seen. It is on the
+watched on every frame until 0.6 s after one was last seen (while it is, the
+face worker misses about 2 % of its frames, which are interpolated). It is on the
 camera's clock, as the face is, so the camera's delay cancels. The offset
 removes a constant; it does not make noisy beats less noisy (TAPS: ± ms).
 The levels are untested on real hands so far: the PINCH SYNC row shows the

@@ -18,8 +18,10 @@ self.onmessage = async ({data}) => {
     try {
       landmarker = await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(WASM, true), {
         baseOptions: {modelAssetPath: MODEL, delegate: 'CPU'}, runningMode: 'VIDEO', numHands: 2,
-        // Below the defaults (0.5): a pinching hand in front of a face or a neck is easily let go of
-        minHandDetectionConfidence: 0.35, minHandPresenceConfidence: 0.35, minTrackingConfidence: 0.35});
+        // Below the defaults (0.5), to keep hold of a pinching hand in front of a face or a neck. Finding a
+        // hand stays at 0.5: at 0.35 a picture without hands took 40 ms a look, not 22, and the face worker
+        // missed frames
+        minHandPresenceConfidence: 0.35, minTrackingConfidence: 0.35});
       self.postMessage({type: 'ready'});
     } catch (e) {
       self.postMessage({type: 'error', message: String(e?.message || e)});

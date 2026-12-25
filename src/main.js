@@ -42,7 +42,9 @@ import {View} from './view.js';
 const MOUTH_FROM = 0.03, MOUTH_TO = 0.6;
 const POSE_EVERY_MS = 80;        // at least, and twice what a pose takes (at 50 the face worker missed 2 % of frames)
 const HAND_IDLE_MS = 200;        // between looks for a hand while none is in sight
-const HAND_KEEP_MS = 1500;       // every frame goes on this long after a hand was last seen: one may be lost for a frame mid-pinch
+// Every frame goes on this long after a hand was last seen: one may be lost for a frame or two mid-pinch. No
+// longer: while every frame goes to the hand worker, the face worker misses about 2 % of its own
+const HAND_KEEP_MS = 600;
 const PINCH_NOTE_MS = 2500;      // a pinch's count stays in the corner this long
 const OFFSET_KEY = 'cardiacbeats.offset';
 const TIMBRE_MS = 100;
