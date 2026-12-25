@@ -19,6 +19,8 @@ const SETTLE_BEATS = 10;
 const TENSION_S = 12, STILL_MS = 2500;
 const RELEASE_FROM = 0.38;       // tension that is worth letting go of
 const BLOOM_S = 12;              // how long the hall stays open after
+const TURN_MS = 400;              // between chords that answer a movement at once
+const TURN_GLIDE_S = 0.35;
 const LEAD_MS = 120;             // between the three notes that lead into the first kick
 
 export class Conductor {
@@ -33,6 +35,7 @@ export class Conductor {
     this.step = 0;
     this.moved = false;          // since the last release
     this.releases = 0;
+    this.turnedAt = -Infinity;
   }
 
   // Beats per chord: 8 at rest, 2 when moving or with the hands by the head
@@ -138,20 +141,36 @@ export class Conductor {
     return {midi: tones[at], pan: {left: -0.75, both: 0, right: 0.75}[eyes], amp: 0.1125};
   }
 
-  // The eyebrows go up: three quick notes climbing the chord, from t (ms)
-  flash(t) {
-    this.sinceChord = Infinity;
-    return this.harmony.tones(74, 98).slice(0, 3).map((midi, i) =>
-      ({kind: 'pluck', t: t + 75 * i, midi, amp: 0.15 + 0.02 * i, pan: 0.35 * (i - 1), tone: 0.7, decay: 1.2}));
+  // A movement begins at t: the harmony answers at once. With g, the
+  // gestures as they are now (gestures.js target: the smoothed values have
+  // not moved yet), the chord changes now, gliding quickly; without it, or
+  // less than TURN_MS after the last such chord, on the next kick instead
+  // of waiting its beats out. Returns the chord event, if any
+  turn(t, g) {
+    if (!this.harmony.chord) return [];
+    if (!g || t - this.turnedAt < TURN_MS) { this.sinceChord = Infinity; return []; }
+    this.turnedAt = t;
+    this.sinceChord = 0;
+    const energy = clamp(0.6 * g.motion + 0.4 * g.near);
+    const chord = this.harmony.next({brightness: this.brightness(g), trend: this.trend, spread: g.spread, lean: g.lean,
+      raised: g.raised, energy, home: false});
+    return [{kind: 'chord', t, chord, release: false, glideS: TURN_GLIDE_S}];
   }
 
-  // A gesture begins (gestures.js onsets): a figure of its own from the
-  // chord, at once from t (ms), and the chord changes on the next kick
-  // instead of waiting its beats out
-  gesture(kind, t) {
+  // The eyebrows go up: the chord turns (turn), and three quick notes climb
+  // it, from t (ms)
+  flash(t, g) {
+    const chord = this.turn(t, g);
+    return [...chord, ...this.harmony.tones(74, 98).slice(0, 3).map((midi, i) =>
+      ({kind: 'pluck', t: t + 75 * i, midi, amp: 0.15 + 0.02 * i, pan: 0.35 * (i - 1), tone: 0.7, decay: 1.2}))];
+  }
+
+  // A gesture begins (gestures.js onsets): the chord turns (turn), and a
+  // figure of the gesture's own from it, at once from t (ms)
+  gesture(kind, t, g) {
+    const chord = this.turn(t, g);
     const tones = (lo, hi) => this.harmony.tones(lo, hi);
     const pluck = (midi, i, more) => ({kind: 'pluck', t: t + 60 * i, midi, amp: 0.14, pan: 0, tone: 0.6, decay: 1, ...more});
-    this.sinceChord = Infinity;
     const figure = {
       // Hands by the head: two bright notes, high
       near: () => tones(79, 96).slice(0, 2).map((m, i) => pluck(m, i, {tone: 0.85, pan: i ? 0.4 : -0.4})),
@@ -166,7 +185,7 @@ export class Conductor {
       // A frown: two dark notes, falling
       frown: () => tones(55, 72).slice(0, 2).reverse().map((m, i) => pluck(m, i * 1.5, {tone: 0.1, decay: 1.3})),
     }[kind];
-    return figure ? figure() : [];
+    return [...chord, ...(figure ? figure() : [])];
   }
 
   // Slow settings of the sounds, any time

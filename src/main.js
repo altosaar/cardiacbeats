@@ -40,8 +40,8 @@ import {View} from './view.js';
 // Mouth: lip gap / mouth width at which the filter starts to open, and is
 // fully open
 const MOUTH_FROM = 0.03, MOUTH_TO = 0.6;
-const POSE_EVERY_MS = 60;        // at least, and twice what a pose takes: every other frame
-const HAND_IDLE_MS = 100;        // between looks for a hand while none is in sight
+const POSE_EVERY_MS = 30;        // at least, and twice what a pose takes: every frame where a pose takes under 17 ms, else every other
+const HAND_IDLE_MS = 60;         // between looks for a hand while none is in sight: every other frame
 // Every frame goes on this long after a hand was last seen: one may be lost for a frame or two mid-pinch. No
 // longer: while every frame goes to the hand worker, the face worker misses about 2 % of its own
 const HAND_KEEP_MS = 600;
@@ -156,7 +156,7 @@ function startHands() {
     // Each hand whose fingers go apart: its notes, and its sprites on that hand
     for (const p of data.spreads) {
       const now = performance.now();
-      sound?.play(conductor.gesture('spread', now), true);
+      sound?.play(conductor.gesture('spread', now, gestures.target), true);
       view.react('spread', now, p);
     }
     perf.handMs = data.ms;
@@ -179,7 +179,7 @@ function startHands() {
       view.log(`pinch sync: kicks ${signed(calibration.offset)} ms from the beat`);
       // It set the kicks: a larger burst; the first time in a run, three notes too
       view.pinch(p, n, true, now);
-      if (n === of) sound?.play(conductor.flash(now), true);
+      if (n === of) sound?.play(conductor.flash(now, gestures.target), true);
     }
   });
   handWorker.postMessage({type: 'init'});
@@ -216,7 +216,7 @@ function react(now) {
   for (const name of gestures.take()) {
     // A hand's own: 'near0', 'raised1'
     const hand = /\d$/.test(name) ? Number(name.at(-1)) : undefined, kind = name.replace(/\d$/, '');
-    sound?.play(kind === 'brow' ? conductor.flash(now) : conductor.gesture(kind, now), true);
+    sound?.play(kind === 'brow' ? conductor.flash(now, gestures.target) : conductor.gesture(kind, now, gestures.target), true);
     view.react(kind === 'brow' ? 'browUp' : kind, now, hand);
   }
 }

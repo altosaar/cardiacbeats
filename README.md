@@ -145,10 +145,10 @@ camera frame (capture.js: rVFC, capture time)
   beatfilter.js: Kalman filter over beats → kick clock ─► conductor.js:
        the kick, chords (harmony.js) and arpeggio of each beat ─► sound.js:
        SuperSonic (synth/cardiacbeats.scd)
-camera frame, every other one
+camera frame, every one (every other where a pose takes over 17 ms)
   └─ pose-worker: MediaPipe pose landmarker (lite), picture motion ─►
        gestures.js ─► conductor.js
-camera frame, every one while a hand is in sight (else 10 a second)
+camera frame, every one while a hand is in sight (else every other)
   └─ hand-worker: MediaPipe hand landmarker ─► pinch.js ─► a tap, and
        the kicks' offset (taps.js)
 ```
@@ -374,15 +374,22 @@ Each of these also answers the moment it begins: the gesture's own short
 figure from the chord (two bright notes for hands by the head, a run to
 the top for hands up, the chord's two ends far left and right for fingers
 apart, one low note for leaning in, three quick notes for moving, two
-falling dark ones for a frown), and a new chord on the very next kick.
+falling dark ones for a frown). The chord itself turns at that moment
+too, gliding in 0.35 s, chosen from where the gestures are going, not from
+their smoothed values (at most every 0.4 s; sooner than that, on the very
+next kick).
 
 How soon: the answer is sent as the worker's result arrives, not on the
 next display frame, and its first note is played as soon as the output
 allows. From a frame's capture to the face worker's result is the camera's
 own delay plus about 15 ms (TIMING: CAPTURE TO FACE), nearly all of it the
-landmarker (13.8 of 14.3 ms). Hands are seen on every other frame by the
-pose model and, once one is in sight, on every frame by the hand model
-(10 times a second until then). The eyebrows' notes go on the frame their
+landmarker (13.8 of 14.3 ms; a picture half the size is no quicker).
+Hands are seen on every frame by the pose model (every other, where a pose
+takes over 17 ms) and, once one is in sight, on every frame by the hand
+model (every other until then); in 8 runs that cost the face worker no
+frames. The sound's buffer is the smallest the browser has (Chrome: 140
+frames, not 279; its measured output latency in the sound test fell from
+170 to 25 ms, headless; Firefox gives the same either way). The eyebrows' notes go on the frame their
 score crosses its level, not when a smoothed value does. The continuous
 controls follow in 0.12 to 0.3 s (gestures.js) and the synths' own lags are
 0.2 to 0.4 s; the pad's settings are sent 30 times a second.

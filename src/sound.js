@@ -65,7 +65,8 @@ export async function createSound() {
   // iOS: play with the ringer switch off, as a music app does
   if (navigator.audioSession) navigator.audioSession.type = 'playback';
   const phone = matchMedia('(pointer: coarse)').matches;
-  const context = new AudioContext({latencyHint: phone ? 'balanced' : 'interactive', sampleRate: 48000});
+  // 0: the smallest buffer the browser has (Chrome: 140 frames, 3 ms, against 279 for 'interactive'; Firefox: the same)
+  const context = new AudioContext({latencyHint: phone ? 'balanced' : 0, sampleRate: 48000});
   context.resume();
   const sonic = await startEngine(context);
   const send = (...m) => sonic.send(...m);

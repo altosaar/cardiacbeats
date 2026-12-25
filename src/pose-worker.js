@@ -1,5 +1,5 @@
-// Pose worker: MediaPipe's pose landmarker (lite) on every other camera
-// frame, and how much of the picture changed since the last one, as the
+// Pose worker: MediaPipe's pose landmarker (lite) on every camera frame
+// (every other one where a pose takes over 17 ms), and how much of the picture changed since the last one, as the
 // mean grey-level difference of 32×24 thumbnails with their overall
 // brightness taken out (exposure steps are not motion).
 //
