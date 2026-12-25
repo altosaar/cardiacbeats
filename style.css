@@ -90,6 +90,21 @@ body {
   max-width: 90%;
 }
 
+/* Under the start button, and gone with it */
+#hint {
+  position: absolute;
+  top: calc(50% + 2.6em);
+  left: 0;
+  right: 0;
+  margin: 0;
+  text-align: center;
+  opacity: 0.55;
+}
+
+#start[hidden] + #hint {
+  display: none;
+}
+
 /* While the first heartbeat is looked for: small, in a corner of the camera */
 #wait {
   position: absolute;
