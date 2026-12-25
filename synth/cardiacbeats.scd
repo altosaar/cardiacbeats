@@ -53,13 +53,13 @@ write.(\cb_kick, { |freq = 48, amp = 0.8, conf = 1, rel = 0.42|
 // voice to its next note, so harmony moves like one body turning
 write.(\cb_voice, { |midi = 60, glide = 1.2, amp = 0.1, gate = 1, pan = 0, detune = 6, warm = 0.5|
   var f = VarLag.kr(midi, glide, warp: \sine);
-  var d = Lag.kr(detune, 1) * 0.01;
+  var d = Lag.kr(detune, 0.3) * 0.01;
   var drift = LFNoise2.kr(0.21 ! 3, d);
   var hz = f.midicps;
   // Full sawtooths: the mouth's filter needs harmonics to uncover
   var saws = Mix(Saw.ar((f + (drift + [d, d.neg, 0])).midicps, [0.42, 0.42, 0.34]));
   var sine = SinOsc.ar(hz, 0, 0.3);
-  var sig = LPF.ar(saws, (hz * Lag.kr(warm, 0.5).linexp(0, 1, 14, 50)).clip(200, 15000)) + sine;
+  var sig = LPF.ar(saws, (hz * Lag.kr(warm, 0.25).linexp(0, 1, 14, 50)).clip(200, 15000)) + sine;
   var swell = LFNoise2.kr(0.13).range(0.65, 1);
   sig = sig * swell * Lag.kr(amp, 0.6) * EnvGen.kr(Env.asr(3, 1, 4, \sin), gate, doneAction: 2);
   Out.ar(pad, Pan2.ar(sig, Lag.kr(pan, 1)));
@@ -78,7 +78,7 @@ write.(\cb_bass, { |midi = 36, glide = 0.7, amp = 0.2, gate = 1|
 // the mouth moves, so it squelches rather than just brightening
 write.(\cb_padfx, { |mouth = 0, tone = 0.5, near = 0, stereo = 1, wet = 0.4, depth = 10|
   var in = In.ar(pad, 2), k = In.ar(key, 1);
-  var m = Lag2.kr(mouth.clip(0, 1), 0.045), t = Lag.kr(tone, 0.8), n = Lag.kr(near, 0.6);
+  var m = Lag2.kr(mouth.clip(0, 1), 0.045), t = Lag.kr(tone, 0.2), n = Lag.kr(near, 0.2);
   var moving = LagUD.kr((m - Lag.kr(m, 0.18)).abs * 5, 0.02, 0.35).clip(0, 1);
   var cutoff = (m.linexp(0, 1, 760, 9000) * t.linexp(0, 1, 0.75, 1.7) * n.linlin(0, 1, 1, 0.8)).clip(120, 12000);
   // The ladder loses level as its resonance rises: give it back, and more
@@ -88,10 +88,10 @@ write.(\cb_padfx, { |mouth = 0, tone = 0.5, near = 0, stereo = 1, wet = 0.4, dep
   var formants = [[310, 700], [820, 1180], [2300, 2650]].collect { |ends, i|
     BPF.ar(in, m.linexp(0, 1, ends[0], ends[1]), [0.16, 0.12, 0.09][i], [3.2, 2.4, 1.2][i]) }.sum;
   var sig = filt + (formants * (0.12 + (m * 0.5) + (moving * 0.35)));
-  var mid = sig.sum * 0.5, side = (sig[0] - sig[1]) * 0.5 * Lag.kr(stereo, 0.8);
+  var mid = sig.sum * 0.5, side = (sig[0] - sig[1]) * 0.5 * Lag.kr(stereo, 0.2);
   sig = duck.([mid + side, mid - side], k, depth, 7);
   Out.ar(mix, sig * n.linlin(0, 1, 1, 1.12));
-  Out.ar(send, HPF.ar(sig, 180) * Lag.kr(wet, 0.5));
+  Out.ar(send, HPF.ar(sig, 180) * Lag.kr(wet, 0.25));
 });
 
 // A blink: a plucked chime, short and mostly dry, like a pizzicato, with
@@ -152,14 +152,14 @@ write.(\cb_hall, { |t60 = 5, damp = 0.45, shimmer = 0.1, amp = 0.8, depth = 4|
     // The bus itself delays by one block
     var time = times[i] - ControlDur.ir + SinOsc.kr(0.11 + (i * 0.057), i, 0.00035);
     var y = DelayC.ar(x, 0.13, time);
-    y = LPF.ar(y, Lag.kr(damp, 1).linexp(0, 1, 11000, 2200));
+    y = LPF.ar(y, Lag.kr(damp, 0.4).linexp(0, 1, 11000, 2200));
     HPF.ar(y, 90) * (0.001 ** (times[i] / t)) };
   h = lines;
   [1, 2, 4].do { |s| h = 8.collect { |i|
     if((i & s) == 0) { h[i] + h[i + s] } { h[i - s] - h[i] } } };
   h = h * 8.sqrt.reciprocal;
   // Octave up, quietly, so it blooms over seconds and cannot run away
-  shim = PitchShift.ar([lines[0], lines[3]], 0.19, 2, 0.002, 0.02) * Lag.kr(shimmer, 1).clip(0, 0.4);
+  shim = PitchShift.ar([lines[0], lines[3]], 0.19, 2, 0.002, 0.02) * Lag.kr(shimmer, 0.4).clip(0, 0.4);
   h = h.collect { |x, i| if(i < 2) { x + shim[i] } { x } };
   Out.ar(fb, (h + in.wrapExtend(8)).softclip);
   out = [lines[0] + lines[2] + lines[4] + lines[6], lines[1] + lines[3] + lines[5] + lines[7]] * 0.4;

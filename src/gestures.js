@@ -20,7 +20,7 @@ const NOSE = 0, EARS = [7, 8], SHOULDERS = [11, 12], WRISTS = [15, 16], INDEXES 
 const VISIBLE = 0.5;
 export const REST = Object.freeze({near: 0, raised: 0, spread: 0.3, lean: 0, motion: 0, brow: 0});
 // Seconds to follow a gesture, and to let go of it
-const ATTACK_S = {near: 0.35, raised: 0.35, spread: 0.5, lean: 0.6, motion: 0.25, brow: 0.08};
+const ATTACK_S = {near: 0.15, raised: 0.15, spread: 0.15, lean: 0.3, motion: 0.12, brow: 0.05};
 const RELEASE_S = {near: 1.2, raised: 1.2, spread: 1.2, lean: 1.2, motion: 1.6, brow: 0.4};
 const LEAN_BASE_S = 45;          // your usual distance is relearned this slowly
 const LEAN_FULL = 0.35;          // the face this much larger is fully leaned in
@@ -31,11 +31,10 @@ const MOTION_FULL = 9;           // mean grey-level change per frame pair above 
 // brows are away from it
 const BROW_BASE_S = 20, BROW_HELD_S = 90;
 const BROW_UP = [0.1, 0.4], BROW_DOWN = [0.18, 0.45];   // above rest: where it starts and is full
-const FLASH_AT = 0.5, FLASH_REARM = 0.2;
 // A gesture's onset, for an answer at once (conductor.js gesture, the
 // page's sprites): its target, unsmoothed, going over the first value;
 // armed again under the second
-const ONSET = {near: [0.45, 0.2], raised: [0.45, 0.2], spread: [0.75, 0.5], lean: [0.5, 0.2], motion: [0.5, 0.2], frown: [0.5, 0.2]};
+const ONSET = {brow: [0.5, 0.2], near: [0.45, 0.2], raised: [0.45, 0.2], spread: [0.75, 0.5], lean: [0.5, 0.2], motion: [0.5, 0.2], frown: [0.5, 0.2]};
 const BLINK_HOLD_S = 0.4;        // the brows are held this long into a closure: a blink
 
 export const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
@@ -74,7 +73,6 @@ export class Gestures {
     this.closedS = 0;            // how long the eyes have been closed
     this.open = null;            // the last scores with the eyes open
     this.lids = null;            // what closed lids add to the scores
-    this.armed = true;
     this.flashes = 0;            // times the eyebrows went up
     this.ready = Object.fromEntries(Object.keys(ONSET).map(k => [k, true]));
     this.onsets = [];            // gestures begun since take()
@@ -83,12 +81,12 @@ export class Gestures {
   // A gesture k at v now: its onset is noted once, until it has let go
   onset(k, v) {
     const [on, off] = ONSET[k];
-    if (this.ready[k] && v > on) { this.ready[k] = false; this.onsets.push(k); }
+    if (this.ready[k] && v > on) { this.ready[k] = false; this.onsets.push(k); this.flashes += k === 'brow'; }
     else if (v < off) this.ready[k] = true;
   }
 
-  // The gestures begun since the last call: 'near', 'raised', 'spread',
-  // 'lean', 'motion', 'frown'
+  // The gestures begun since the last call: 'brow' (the eyebrows go up),
+  // 'near', 'raised', 'spread', 'lean', 'motion', 'frown'
   take() {
     const out = this.onsets;
     this.onsets = [];
@@ -123,6 +121,7 @@ export class Gestures {
     r.up += (scores.up - r.up) * a;
     r.down += (scores.down - r.down) * a;
     this.target.brow = r.s < 1 ? 0 : v;
+    this.onset('brow', this.target.brow);
     this.onset('frown', -this.target.brow);
   }
 
@@ -152,8 +151,6 @@ export class Gestures {
       const away = Math.abs(this.target[k] - REST[k]) > Math.abs(this.value[k] - REST[k]);
       this.value[k] += d * (1 - Math.exp(-dt / (away ? ATTACK_S : RELEASE_S)[k]));
     }
-    if (this.armed && this.value.brow > FLASH_AT) [this.armed, this.flashes] = [false, this.flashes + 1];
-    else if (this.value.brow < FLASH_REARM) this.armed = true;
     return this.value;
   }
 }

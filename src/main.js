@@ -40,14 +40,14 @@ import {View} from './view.js';
 // Mouth: lip gap / mouth width at which the filter starts to open, and is
 // fully open
 const MOUTH_FROM = 0.03, MOUTH_TO = 0.6;
-const POSE_EVERY_MS = 80;        // at least, and twice what a pose takes (at 50 the face worker missed 2 % of frames)
-const HAND_IDLE_MS = 200;        // between looks for a hand while none is in sight
+const POSE_EVERY_MS = 60;        // at least, and twice what a pose takes: every other frame
+const HAND_IDLE_MS = 100;        // between looks for a hand while none is in sight
 // Every frame goes on this long after a hand was last seen: one may be lost for a frame or two mid-pinch. No
 // longer: while every frame goes to the hand worker, the face worker misses about 2 % of its own
 const HAND_KEEP_MS = 600;
 const PINCH_NOTE_MS = 2500;      // a pinch's count stays in the corner this long
 const OFFSET_KEY = 'cardiacbeats.offset';
-const TIMBRE_MS = 100;
+const TIMBRE_MS = 30;
 const SETTLE_MS = 1500;           // auto-exposure settles before it is locked
 const READOUT_MS = 100;
 
@@ -72,7 +72,11 @@ const blinkCount = {both: 0, left: 0, right: 0};
 const mouth = {mar: NaN, open: 0};
 const gestures = new Gestures(), conductor = new Conductor();
 
-const perf = {faceMs: NaN, modelMs: NaN, poseMs: NaN, handMs: NaN, late: 0, frames: 0, dropped: 0, modelErrors: 0};
+// lag: from a frame's capture to the callback that brings it (camera), to its posting to the workers (post), and
+// to the face worker's answer (face), ms, smoothed
+const perf = {faceMs: NaN, modelMs: NaN, poseMs: NaN, handMs: NaN, late: 0, frames: 0, dropped: 0, modelErrors: 0,
+  lag: {camera: 0, post: 0, face: 0}};
+const lagged = (k, t) => { perf.lag[k] += 0.05 * (performance.now() - t - perf.lag[k]); };
 let started = false, exposure = '-', clock = '-', sound = null, camera = null;
 let faceBusy = false, lastReadout = 0, lastTimbre = 0;
 let poseWorker = null, poseReady = false, poseBusy = false, lastPose = -Infinity, sure = 0;
@@ -100,20 +104,20 @@ function onFrame({captureTime, clock: c}) {
   // One frame in the worker at a time; a dropped frame is interpolated over
   if (faceBusy) { perf.dropped++; return; }
   faceBusy = true;
+  lagged('camera', captureTime);
   // The pose model takes what time is left: never more than half a core
   const pose = poseReady && !poseBusy && captureTime - lastPose >= Math.max(POSE_EVERY_MS, 2 * (perf.poseMs || 0));
   // Pinches are timed between frames: every frame while a hand is in sight
   const hand = handReady && !handBusy && captureTime - lastHand >= (captureTime - handSeenAt < HAND_KEEP_MS ? 0 : HAND_IDLE_MS);
   if (pose) [poseBusy, lastPose] = [true, captureTime];
   if (hand) [handBusy, lastHand] = [true, captureTime];
-  // The video is read once; the other workers get copies of that picture
+  // The video is read once: the other workers get clones of that picture
   // (a second read of the video in the same frame held the face worker up)
-  createImageBitmap(view.video).then(async bitmap => {
-    const copies = await Promise.all([pose && createImageBitmap(bitmap, {resizeWidth: 320, resizeQuality: 'low'}),
-      hand && createImageBitmap(bitmap)]);
+  createImageBitmap(view.video).then(bitmap => {
+    if (pose) poseWorker.postMessage({type: 'frame', t: captureTime, bitmap});
+    if (hand) handWorker.postMessage({t: captureTime, bitmap});
     faceWorker.postMessage({type: 'frame', t: captureTime, bitmap}, [bitmap]);
-    if (pose) poseWorker.postMessage({type: 'frame', t: captureTime, bitmap: copies[0]}, [copies[0]]);
-    if (hand) handWorker.postMessage({t: captureTime, bitmap: copies[1]}, [copies[1]]);
+    lagged('post', captureTime);
   });
 }
 
@@ -131,6 +135,7 @@ function startPose() {
     perf.poseMs = data.ms;
     gestures.pose(data.features, data.diff);
     view.hands(data.features?.hands ?? null);
+    react(performance.now());
   });
   poseWorker.postMessage({type: 'init'});
 }
@@ -148,6 +153,7 @@ function startHands() {
     gestures.fingers(data.spread);
     pinchGapNow = data.gap;
     view.fingers(data.at);
+    react(performance.now());
     perf.handMs = data.ms;
     for (const p of data.pinches) {
       const {n, of, set} = pipe.pinch(p.t), now = performance.now();
@@ -162,7 +168,7 @@ function startHands() {
       stored.set(calibration.offset.toFixed(1));
       view.log(`pinch sync: kicks ${signed(calibration.offset)} ms from the beat`);
       // The first time a run takes hold, three notes say so
-      if (n === of) sound?.play(conductor.flash(now + 20));
+      if (n === of) sound?.play(conductor.flash(now), true);
     }
   });
   handWorker.postMessage({type: 'init'});
@@ -172,6 +178,7 @@ faceWorker.addEventListener('message', ({data}) => {
   if (data.type !== 'sample') return;
   faceBusy = false;
   perf.faceMs = data.ms;
+  lagged('face', data.t);
   const now = performance.now();
   // Mouth: the pad's filter, on every frame, and its outline on the picture
   mouth.mar = data.mar ?? NaN;
@@ -189,7 +196,17 @@ faceWorker.addEventListener('message', ({data}) => {
   }
   const eyes = blinks.eyes;
   gestures.brow(data.brows ?? null, eyes.left.closed || eyes.right.closed);
+  react(now);
 });
+
+// A gesture begins: its notes and its sprites, as its worker's answer
+// arrives, not a display frame later
+function react(now) {
+  for (const kind of gestures.take()) {
+    sound?.play(kind === 'brow' ? conductor.flash(now) : conductor.gesture(kind, now), true);
+    view.react(kind === 'brow' ? 'browUp' : kind, now);
+  }
+}
 
 // ---- per camera frame: ME-rPPG's output ------------------------------------
 
@@ -208,16 +225,7 @@ modelWorker.addEventListener('message', ({data}) => {
 // display frame in sight; out of sight on the worker's ticks (capture.js),
 // so the page plays on in a background tab
 function play(now) {
-  const flashes = gestures.flashes, g = gestures.step(now);
-  if (gestures.flashes > flashes) {
-    sound?.play(conductor.flash(now + 20));
-    view.react('browUp', now);
-  }
-  // A gesture begins: its notes and its sprites at once
-  for (const kind of gestures.take()) {
-    sound?.play(conductor.gesture(kind, now + 20));
-    view.react(kind, now);
-  }
+  const g = gestures.step(now);
   for (const tick of pipe.advance(now)) {
     // How sure the beat is: the filter's next-beat sd, less without a good window
     const c = filter.state(now), good = pipe.last?.gate.good && c.status === 'tracking';
@@ -283,7 +291,7 @@ function rows(now) {
     ['BEAT SD', `WINDOW EDGE ${f0(s.sdModel)} MS (${s.nModel})   STREAM ${f0(s.sdStream)} MS (${s.nStream})   STREAM OFFSET ${signed(s.streamOffset)} MS`],
     ['TAPS', t.n ? `${t.n}   TAP - KICK ${signed(t.mean)} ± ${f0(t.sd)} MS   TAP RATE ${f1(t.bpm)} BPM` : 'TAP ON EACH PULSE YOU FEEL'],
     ['PINCH SYNC', `KICKS ${signed(calibration.offset)} MS FROM THE BEAT   ${calibration.run.length} PINCHES IN THIS RUN   THUMB TO INDEX ${pinchGapNow === null ? 'NO HAND' : `${pinchGapNow.toFixed(2)} PALMS`}`],
-    ['TIMING', `FACE ${f1(perf.faceMs)} MS/FRAME   MODEL ${f1(perf.modelMs)} MS/FRAME   POSE ${f1(perf.poseMs)} MS   HAND ${f1(perf.handMs)} MS   FRAMES DROPPED ${perf.dropped}/${perf.frames}   KICKS LATE ${perf.late}`],
+    ['TIMING', `FACE ${f1(perf.faceMs)} MS/FRAME   MODEL ${f1(perf.modelMs)} MS/FRAME   POSE ${f1(perf.poseMs)} MS   HAND ${f1(perf.handMs)} MS   FRAMES DROPPED ${perf.dropped}/${perf.frames}   CAPTURE TO FACE ${f0(perf.lag.face)} MS   KICKS LATE ${perf.late}`],
     ['BLINKS', `${blinkCount.both} BLINKS   ${blinkCount.left} LEFT WINKS   ${blinkCount.right} RIGHT WINKS`],
     ['BROWS', `${g.brow > 0.15 ? 'RAISED' : g.brow < -0.15 ? 'FROWN' : 'AT REST'}   ${signed(g.brow * 100)}   ${gestures.flashes} RAISES`],
     ['MOUTH', `FILTER ${f0(mouth.open * 100)} % OPEN`],

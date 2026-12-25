@@ -137,16 +137,16 @@ camera frame (capture.js: rVFC, capture time)
   beatfilter.js: Kalman filter over beats → kick clock ─► conductor.js:
        the kick, chords (harmony.js) and arpeggio of each beat ─► sound.js:
        SuperSonic (synth/cardiacbeats.scd)
-camera frame, about 12 a second
+camera frame, every other one
   └─ pose-worker: MediaPipe pose landmarker (lite), picture motion ─►
        gestures.js ─► conductor.js
-camera frame, every one while a hand is in sight (else 5 a second)
+camera frame, every one while a hand is in sight (else 10 a second)
   └─ hand-worker: MediaPipe hand landmarker ─► pinch.js ─► a tap, and
        the kicks' offset (taps.js)
 ```
 
-The video is read once per frame; the pose and hand workers get copies of
-that picture.
+The video is read once per frame; the pose and hand workers get clones of
+that picture (handing a frame to the workers takes 0.6 ms).
 
 | File | Role |
 | --- | --- |
@@ -353,9 +353,22 @@ Each of these also answers the moment it begins: the gesture's own short
 figure from the chord (two bright notes for hands by the head, a run to
 the top for hands up, the chord's two ends far left and right for fingers
 apart, one low note for leaning in, three quick notes for moving, two
-falling dark ones for a frown), and a new chord on the very next kick. Hands
-are seen about 12 times a second, so their answer comes within about 0.1 s
-(seeing them 20 times a second cost the face worker 2 % of its frames).
+falling dark ones for a frown), and a new chord on the very next kick.
+
+How soon: the answer is sent as the worker's result arrives, not on the
+next display frame, and its first note is played as soon as the output
+allows. From a frame's capture to the face worker's result is the camera's
+own delay plus about 15 ms (TIMING: CAPTURE TO FACE), nearly all of it the
+landmarker (13.8 of 14.3 ms). Hands are seen on every other frame by the
+pose model and, once one is in sight, on every frame by the hand model
+(10 times a second until then). The eyebrows' notes go on the frame their
+score crosses its level, not when a smoothed value does. The continuous
+controls follow in 0.12 to 0.3 s (gestures.js) and the synths' own lags are
+0.2 to 0.4 s; the pad's settings are sent 30 times a second.
+
+The landmarkers stay on the CPU: on the GPU the face model took 20 ms a
+frame here, not 14 (headless Chromium, M1), and 55 ms where WebGL is
+software.
 
 Chords are stacked from the key's mode (maj9, min9, 6/9, 9sus, add9,
 quartal). Four voices glide to the next chord by the shortest way, without

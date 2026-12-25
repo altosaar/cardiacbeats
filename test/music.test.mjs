@@ -52,7 +52,8 @@ test('gestures: leaning in, and motion above the camera noise, move smoothly and
   assert.ok(g.value.lean > 0.6 && g.value.motion > 0.7 && g.value.near > 0.9, JSON.stringify(g.value));
   run(8, 0.4, 1);
   assert.ok(Math.abs(g.value.lean) < 0.25 && g.value.motion < 0.1 && g.value.near < 0.05, JSON.stringify(g.value));
-  assert.ok(biggest < 0.15, `largest step ${biggest}`);
+  // In 33 ms steps (the page takes them twice as often, and the synths' own lags smooth what is left)
+  assert.ok(biggest < 0.25, `largest step ${biggest}`);
 });
 
 test('gestures: eyebrows against your own resting face, not moved by blinks', () => {
@@ -64,6 +65,9 @@ test('gestures: eyebrows against your own resting face, not moved by blinks', ()
       return g.value.brow;
     };
     assert.ok(Math.abs(run(5, rest)) < 0.01);
+    g.take();
+    g.brow({up: rest.up + 0.45, down: 0}, false, 0.033);
+    assert.deepEqual(g.take(), ['brow'], 'noted on the frame the eyebrows go up');
     assert.ok(run(1, {up: rest.up + 0.45, down: 0}) > 0.9 && g.flashes === 1, 'raised');
     assert.ok(run(4, {up: rest.up + 0.45, down: 0}) > 0.8 && g.flashes === 1, 'held, one flash');
     assert.ok(Math.abs(run(4, rest)) < 0.05, 'back to rest');

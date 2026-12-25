@@ -115,18 +115,22 @@ export async function createSound() {
 
   return {
     context, sonic, toContext,
-    // Events from conductor.js. Returns true when the kick was already due
-    play(events) {
+    // Events from conductor.js. Returns true when the kick was already due.
+    // atOnce: the answer to a movement, which could not be sent ahead: the
+    // first note as soon as the output allows (its latency may be 200 ms,
+    // wireless), the others as far behind it as written
+    play(events, atOnce = false) {
       let kickLate = false;
+      const shift = atOnce && events.length ? Math.max(0, lateBy(Math.min(...events.map(e => e.t)))) : 0;
       // The chord first: the kick is tuned to it
       for (const e of [...events].sort((a, b) => (b.kind === 'chord') - (a.kind === 'chord'))) {
         if (e.kind === 'chord') chord(e);
         else if (e.kind === 'kick') {
           kickLate = at(e.t, ['/s_new', 'cb_kick', -1, 0, GROUP.voices, 'freq', freq, 'conf', e.sure,
             'rel', Math.min(0.55, 0.62 * 60 / e.bpm)]) > 0;
-        } else if (lateBy(e.t) < LATE_MS) {
+        } else if (atOnce || lateBy(e.t) < LATE_MS) {
           const {kind, t, ...args} = e;
-          at(t, ['/s_new', `cb_${kind}`, -1, 0, GROUP.voices, ...Object.entries(args).flat()]);
+          at(t + shift, ['/s_new', `cb_${kind}`, -1, 0, GROUP.voices, ...Object.entries(args).flat()]);
         }
       }
       return kickLate;
