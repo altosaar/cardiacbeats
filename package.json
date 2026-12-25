@@ -5,6 +5,7 @@
   "description": "Dev tooling only: the page itself has no build step and no npm dependencies",
   "scripts": {
     "serve": "node test/serve.mjs",
+    "icons": "node icons.mjs",
     "synths": "/Applications/SuperCollider.app/Contents/MacOS/sclang synth/cardiacbeats.scd",
     "test": "node --test test/*.test.mjs",
     "test:browser": "node test/browser.mjs",

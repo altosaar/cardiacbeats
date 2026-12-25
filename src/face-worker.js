@@ -6,7 +6,8 @@
 //     whose drawing would hold it up;
 //   - the pulse map (pulsemap.js), as the picture to draw: of a crop of
 //     its own, from the face box held steady (roi.js BoxFilter), so the
-//     picture does not jump and each cell stays on the same skin;
+//     picture does not jump and each cell stays on the same skin; only
+//     cells inside the face's outline are tinted;
 //   - each eye's openness for blinks.js and the eyebrows for gestures.js,
 //     from the landmarker's blendshape scores (0.5 ms a frame), the
 //     mouth's aspect ratio, and where the eyes, brows and mouth are, for
@@ -18,7 +19,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import {FaceLandmarker, FilesetResolver} from '../vendor/tasks-vision@1.0.1/vision_bundle.mjs';
-import {faceBox, areaResize, BoxFilter} from './roi.js';
+import {faceBox, areaResize, BoxFilter, faceMask} from './roi.js';
 import {PulseMap, renderPulseMap} from './pulsemap.js';
 
 const WASM = new URL('../vendor/tasks-vision@1.0.1/wasm', import.meta.url).href;
@@ -92,5 +93,5 @@ function process(bitmap, t) {
   sb.x = Math.max(0, Math.min(w - sb.w, sb.x));
   sb.y = Math.max(0, Math.min(h - sb.h, sb.y));
   const crop = cut(bitmap, sb);
-  return {input: cut(bitmap, fb), map: renderPulseMap(crop, pulse.push(t, crop)), eyes, brows, mar, points, frame, faceHeight: fb.h / h};
+  return {input: cut(bitmap, fb), map: renderPulseMap(crop, pulse.push(t, crop, faceMask(face, sb, w, h))), eyes, brows, mar, points, frame, faceHeight: fb.h / h};
 }

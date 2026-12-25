@@ -11,18 +11,24 @@
 // is quick; a hand that closes slowly is not one), to under CLOSED, and
 // stops falling: the tips have met. They met between the
 // last falling frame and the one before it, so the pinch is timed halfway
-// (within half a frame, 17 ms, and unbiased). The next pinch needs the gap
-// to rise by RISE first. A hand that stays closed (the one on the neck)
-// never pinches. Pure module.
+// (within half a frame, 17 ms, and unbiased). That is known a frame or two
+// after the gap first got under CLOSED: the detector says so then already
+// (touch), for what answers a pinch at once; its time, for the kicks'
+// offset, follows. The next pinch needs the gap
+// to rise by RISE first. It is the thumb and the index finger only: the
+// thumb's tip must be nearer the index tip than any other fingertip by
+// APART, which a thumb on the middle finger, a fist, and the hand on the
+// neck (its fingers side by side) are not. Pure module.
 //
 // SPDX-License-Identifier: GPL-3.0-only
 
 // MediaPipe hand landmarks
 const WRIST = 0, THUMB_TIP = 4, INDEX_MCP = 5, INDEX_TIP = 8, MIDDLE_MCP = 9, PINKY_MCP = 17;
-const TIPS = [4, 8, 12, 16, 20];
-// Fingers apart: the mean gap between neighbouring tips, in palm sizes,
-// from fingers together to fully splayed
-const SPREAD_FROM = 0.3, SPREAD_TO = 0.65;
+const FINGER_TIPS = [8, 12, 16, 20];
+// Fingers apart: the mean gap between neighbouring fingertips, in palm
+// sizes, from side by side (a finger's width, about 0.2) to splayed
+const SPREAD_FROM = 0.24, SPREAD_TO = 0.5;
+const APART = 0.1;                // palm sizes
 // Palm sizes: tips that touch read about 0.2, a relaxed open hand 0.5 or more
 const DROP = 0.15, CLOSED = 0.42, RISE = 0.1;
 const STILL = 0.02;               // the gap falling by less than this a frame has stopped
@@ -40,13 +46,18 @@ const palm = (lm, aspect) => Math.max(dist(lm, WRIST, MIDDLE_MCP, aspect), dist(
 // The gap between thumb and index tips of one hand, in palm sizes
 export const pinchGap = (lm, aspect = 1) => dist(lm, THUMB_TIP, INDEX_TIP, aspect) / palm(lm, aspect);
 
-// How far apart the fingers of one hand are, 0 (together, or a fist) to 1
-// (splayed): the mean gap between neighbouring fingertips, thumb to little
-// finger, in palm sizes
+// Whether the index tip is the one at the thumb's: nearer it than the
+// middle, ring and little fingers' tips are, by APART
+export const indexPinch = (lm, aspect = 1) =>
+  Math.min(...FINGER_TIPS.slice(1).map(tip => dist(lm, THUMB_TIP, tip, aspect))) / palm(lm, aspect) - pinchGap(lm, aspect) >= APART;
+
+// How far apart the fingers of one hand are, 0 (side by side, or a fist)
+// to 1 (splayed): the mean gap between neighbouring fingertips, index to
+// little finger (the thumb stands apart anyway), in palm sizes
 export function fingerSpread(lm, aspect = 1) {
   let sum = 0;
-  for (let i = 1; i < TIPS.length; i++) sum += dist(lm, TIPS[i], TIPS[i - 1], aspect);
-  const gap = sum / (TIPS.length - 1) / palm(lm, aspect);
+  for (let i = 1; i < FINGER_TIPS.length; i++) sum += dist(lm, FINGER_TIPS[i], FINGER_TIPS[i - 1], aspect);
+  const gap = sum / (FINGER_TIPS.length - 1) / palm(lm, aspect);
   return Math.min(1, Math.max(0, (gap - SPREAD_FROM) / (SPREAD_TO - SPREAD_FROM)));
 }
 
@@ -65,25 +76,32 @@ export class PinchDetector {
     this.recent = [];             // the frames of the last FALL_MS, since the last pinch
     this.armed = true;
     this.low = 0;                 // the gap at the last pinch
+    this.touched = false;         // this pinch's touch has been told
+    this.touch = false;           // a pinch began in the frame just pushed: once per pinch, on its frame or before
   }
 
-  // One frame of one hand: capture time t (ms) and its gap. Returns the
-  // time of a pinch, or null
-  push(t, gap) {
+  // One frame of one hand: capture time t (ms), its gap, and whether it is
+  // the index finger at the thumb (indexPinch). Returns the time of a
+  // pinch, or null; and sets touch
+  push(t, gap, index = true) {
     if (this.prev && t - this.prev.t > MAX_GAP_MS) this.reset();
+    this.touch = false;
     const p = this.prev, q = this.before;
     this.before = p;
-    this.prev = {t, gap};
+    this.prev = {t, gap, index};
     if (!this.armed) {
       this.low = Math.min(this.low, gap);
-      if (gap > this.low + RISE) [this.armed, this.recent] = [true, [this.prev]];
+      if (gap > this.low + RISE) [this.armed, this.touched, this.recent] = [true, false, [this.prev]];
       return null;
     }
     this.recent.push(this.prev);
     while (t - this.recent[0].t > FALL_MS) this.recent.shift();
     const high = Math.max(...this.recent.map(f => f.gap));
+    // Closed after a fall from high enough: a pinch has begun
+    if (!this.touched && index && gap <= CLOSED && high - gap >= DROP) this.touch = this.touched = true;
     // The tips have met: p is the floor of a fall that began high enough
-    if (!p || gap < p.gap - STILL || p.gap > CLOSED || high - p.gap < DROP) return null;
+    if (!p || !p.index || !index || gap < p.gap - STILL || p.gap > CLOSED || high - p.gap < DROP) return null;
+    this.touch = !this.touched;
     this.armed = false;
     this.low = Math.min(p.gap, gap);
     return q ? (q.t + p.t) / 2 : p.t;
@@ -102,12 +120,13 @@ export class Hands {
   // One frame at capture time t (ms): each hand's landmarks normalized to
   // the frame (where things are) and, where the model gives them, its world
   // landmarks (the gaps, in 3-D); aspect is the frame's width / height.
-  // Returns {pinches: [{t, x, y}], spread: 0..1 of the hand with its
+  // Returns {touches: [{x, y}] (pinches that began in this frame),
+  // pinches: [{t, x, y}] (the same ones timed, a frame or two later), spread: 0..1 of the hand with its
   // fingers widest or null without a hand, at: that hand's palm, gap: the
   // smallest thumb-to-index gap in palm sizes (for the readout) or null}
   push(t, landmarks, worldLandmarks, aspect) {
     this.hands = this.hands.filter(h => t - h.t < FORGET_MS);
-    const free = new Set(this.hands), pinches = [];
+    const free = new Set(this.hands), pinches = [], touches = [];
     let spread = null, at = null, gap = null;
     landmarks.forEach((lm, i) => {
       const world = worldLandmarks?.[i] ?? lm, wide = world === lm ? aspect : 1;
@@ -118,12 +137,13 @@ export class Hands {
       }
       if (hand) free.delete(hand); else this.hands.push(hand = {detector: new PinchDetector()});
       Object.assign(hand, {x: lm[WRIST].x, y: lm[WRIST].y, t});
-      const g = pinchGap(world, wide), pinched = hand.detector.push(t, g);
+      const g = pinchGap(world, wide), pinched = hand.detector.push(t, g, indexPinch(world, wide));
       if (gap === null || g < gap) gap = g;
+      if (hand.detector.touch) touches.push(pinchPoint(lm));
       if (pinched !== null) pinches.push({t: pinched, ...pinchPoint(lm)});
       const s = fingerSpread(world, wide);
       if (spread === null || s > spread) [spread, at] = [s, palmPoint(lm)];
     });
-    return {pinches, spread, at, gap};
+    return {touches, pinches, spread, at, gap};
   }
 }

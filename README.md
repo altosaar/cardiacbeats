@@ -94,7 +94,11 @@ sizes: it falls by at least 0.15 within 0.45 s, to under 0.42, and stops
 falling; the next pinch needs it to rise by 0.1 first. So small pinches
 count, however far the hand opens between them, and however it is turned.
 The pinch is timed halfway between the last two falling frames (within
-17 ms). Hands are followed from frame to frame by where they are, and
+17 ms); the crash and the pop do not wait for that, and go as soon as the
+gap is under 0.42 after its fall, a frame or more sooner. Only the index
+finger counts: the thumb's tip must be nearer the index tip than any other
+fingertip by 0.1 palm sizes, which a thumb on the middle finger, a fist and
+the hand on the neck are not. Hands are followed from frame to frame by where they are, and
 watched on every frame until 0.6 s after one was last seen (while it is, the
 face worker misses about 2 % of its frames, which are interpolated). It is on the
 camera's clock, as the face is, so the camera's delay cancels. The offset
@@ -169,6 +173,7 @@ that picture (handing a frame to the workers takes 0.6 ms).
 | `src/taps.js` | Tap scoring, and the kicks' offset from runs of pinches (pure) |
 | `src/hand-worker.js` | Hands per frame: their pinches, and how far the fingers are spread |
 | `src/pinch.js` | A pinch from the gap between thumb and index tips, timed between frames; fingers apart (pure) |
+| `icons.mjs` | The icon and the picture of a shared link (`favicon.svg`, `favicon.png`, `apple-touch-icon.png`, `og.png`): a pixel-art heart, its shadow red, with the sprites' glint. `npm run icons` |
 | `src/pose-worker.js` | Shoulders and hands from small frames, and how much of the picture moves |
 | `src/gestures.js` | Hands near the head, raised; fingers apart; leaning; motion, as smooth controls, and the moment each begins (pure) |
 | `src/harmony.js` | Keys, modes, chords and voice leading (pure) |
@@ -266,7 +271,9 @@ regression on the whole face's pulse over the last 3 s (1 on average,
 0 where nothing pulses: eyes, hair, background); the tint is the weight
 times the pulse's level now, so the skin reddens on each beat. It shows
 what an rPPG method works from, not ME-rPPG's own computation, and it takes
-no part in the beat timing. The signal is mostly in green (blood absorbs
+no part in the beat timing. Only cells inside the face's outline (the
+mesh's face oval) are tinted: a wall's light flickers with the room's and
+with the camera's exposure. The signal is mostly in green (blood absorbs
 it most); red is only the colour it is drawn in. A moving head changes
 every cell far more than the pulse does, so the map means something on a
 still face only.
@@ -336,14 +343,14 @@ three notes climb the chord into the first kick.
 
 | You | The sound |
 | --- | --- |
-| Heartbeat | The kick, tuned to the chord's root or fifth (49–69 Hz), its knock two and three octaves above; it ducks the pad (10 dB, more below 220 Hz) and the hall. Rounder and quieter while the beat filter is unsure |
+| Heartbeat | The kick, tuned to the chord's root or fifth (49–69 Hz), its knock two and three octaves above, low-passed at 900 Hz; it ducks the pad (10 dB, more below 220 Hz) and the hall. Rounder and quieter while the beat filter is unsure |
 | Mouth | A resonant low-pass on the pad and formants from "oo" to "ah"; the resonance rises while it moves (+20 dB above 2 kHz fully open) |
 | Blink, wink | A short plucked chime on a chord tone, mostly dry |
 | Pinch | A crash cymbal: six square waves at an 808's ratios and noise, a little crunch (a copy held at 9 kHz, soft-clipped), a low-pass closing as it rings for about 5 s |
 | Eyebrows raised, frowning | Three quick notes climb the chord as they go up; brighter harmony and pad while raised, darker and warmer in a frown |
 | Hands near the head | Brighter modes (towards lydian), faster chords, more arpeggio |
 | Hands raised | Higher voices, a longer hall with an octave shimmer |
-| Fingers apart | Wider voicings, stereo and arpeggio range (the mean gap between neighbouring fingertips of the widest hand, in palm sizes, from the hand model) |
+| Fingers apart | Wider voicings, stereo and arpeggio range (the mean gap between neighbouring fingertips, index to little finger, of the widest hand: from 0.24 palm sizes, side by side, to 0.5; its notes at 0.37, when gaps show) |
 | Leaning in | Drier, warmer, closer; quartal chords |
 | Moving | Chords every 2 beats instead of 8, a denser arpeggio, more detuning |
 | Heart speeding up, slowing | The key moves up or down by fifths; brighter or darker, the hall longer as it slows |

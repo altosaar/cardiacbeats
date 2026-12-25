@@ -155,19 +155,23 @@ function startHands() {
     view.fingers(data.at);
     react(performance.now());
     perf.handMs = data.ms;
+    // A pinch begins: at once a crash where the hand is on the picture, and a pop with the count it will have
+    for (const p of data.touches) {
+      const now = performance.now();
+      sound?.crash({amp: 0.175, pan: 0.6 * (1 - 2 * p.x)});
+      view.pinch(p, calibration.count(now), false, now);
+    }
+    // A frame or two later it is timed: what it did to the kicks
     for (const p of data.pinches) {
       const {n, of, set} = pipe.pinch(p.t), now = performance.now();
-      view.pinch(p, n, set, now);
-      // A crash where the hand is on the picture, louder when the run takes hold
-      sound?.crash({amp: set && n === of ? 0.27 : 0.195, pan: 0.6 * (1 - 2 * p.x)});
-      // At once, in the camera's corner: the count, then what it did
       pinchNote = {until: now + PINCH_NOTE_MS, text: !n ? 'PINCH: WAIT FOR THE KICK' : n < of ? `PINCH ${n} OF ${of}`
         : set ? `PINCH ${n}: THE KICK IS ON YOUR PULSE (${signed(calibration.offset)} MS)` : `PINCH ${n}: TOO UNEVEN, KEEP TO YOUR PULSE`};
       view.wait(pinchNote.text);
       if (!set) continue;
       stored.set(calibration.offset.toFixed(1));
       view.log(`pinch sync: kicks ${signed(calibration.offset)} ms from the beat`);
-      // The first time a run takes hold, three notes say so
+      // It set the kicks: a larger burst; the first time in a run, three notes too
+      view.pinch(p, n, true, now);
       if (n === of) sound?.play(conductor.flash(now), true);
     }
   });

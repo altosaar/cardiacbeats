@@ -112,3 +112,26 @@ export class BoxFilter {
     return {x: cx - w / 2, y: cy - h / 2, w, h};
   }
 }
+
+// The face's outline in MediaPipe's mesh, in order around it
+const FACE_OVAL = [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149,
+  150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109];
+
+// Which cells of a box's size × size crop are on the face: 1 where the
+// cell's centre is inside the face's outline, else 0. landmarks are
+// normalized to the w × h frame; box {x, y, w, h} is in frame pixels
+export function faceMask(landmarks, box, w, h, size = MODEL_SIZE, mask = new Uint8Array(size * size)) {
+  const xs = FACE_OVAL.map(i => (landmarks[i].x * w - box.x) / box.w * size), ys = FACE_OVAL.map(i => (landmarks[i].y * h - box.y) / box.h * size);
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      const x = c + 0.5, y = r + 0.5;
+      let inside = 0;
+      // Even-odd rule: the edges a ray to the right crosses
+      for (let i = 0, j = xs.length - 1; i < xs.length; j = i++) {
+        if ((ys[i] > y) !== (ys[j] > y) && x < xs[i] + (y - ys[i]) * (xs[j] - xs[i]) / (ys[j] - ys[i])) inside ^= 1;
+      }
+      mask[r * size + c] = inside;
+    }
+  }
+  return mask;
+}

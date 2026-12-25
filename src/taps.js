@@ -84,6 +84,11 @@ export class Calibration {
     if (this.beats.length > 64) this.beats.shift();
   }
 
+  // What the next pinch, at about t, will count as in its run (if a kick is near it)
+  count(t) {
+    return (t - this.last > RUN_GAP_MS ? 0 : this.n) + 1;
+  }
+
   // A pinch at t. Returns {n, of, set}: the pinches in this run, how many
   // it takes, and whether this one set the offset (from `of` pinches on,
   // not set means they are too uneven). Without a kick near it, a pinch

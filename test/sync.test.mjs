@@ -6,7 +6,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {PulseMap, renderPulseMap} from '../src/pulsemap.js';
-import {PinchDetector, pinchGap, fingerSpread, Hands} from '../src/pinch.js';
+import {faceMask} from '../src/roi.js';
+import {PinchDetector, pinchGap, fingerSpread, indexPinch, Hands} from '../src/pinch.js';
 import {Calibration, MAX_OFFSET_MS} from '../src/taps.js';
 import {Pipeline} from '../src/pipeline.js';
 import {BoxFilter} from '../src/roi.js';
@@ -86,6 +87,29 @@ const pinches = (gap, {until = 5000, noise = 0, seed = 1} = {}) => {
   return found;
 };
 
+test('pulse map: only cells inside the face outline are tinted', () => {
+  // A mesh whose outline is a circle in the middle of a 640 × 480 frame, radius 100 px; the box around it
+  const face = Array.from({length: 468}, () => ({x: 0.5, y: 0.5}));
+  [10, 338, 297, 332, 284, 251, 389, 356, 454, 323, 361, 288, 397, 365, 379, 378, 400, 377, 152, 148, 176, 149,
+    150, 136, 172, 58, 132, 93, 234, 127, 162, 21, 54, 103, 67, 109].forEach((i, k) => {
+    face[i] = {x: 0.5 + 100 * Math.sin(2 * Math.PI * k / 36) / 640, y: 0.5 - 100 * Math.cos(2 * Math.PI * k / 36) / 480};
+  });
+  const mask = faceMask(face, {x: 220, y: 140, w: 200, h: 200}, 640, 480, SIZE);
+  const on = mask.reduce((a, b) => a + b), at = (r, c) => mask[r * SIZE + c];
+  assert.ok(Math.abs(on / (SIZE * SIZE) - Math.PI / 4) < 0.03, `${on} cells`);
+  assert.deepEqual([at(0, 0), at(0, SIZE - 1), at(SIZE - 1, 0), at(SIZE >> 1, SIZE >> 1), at(1, SIZE >> 1)], [0, 0, 0, 1, 1]);
+  // The whole crop pulses; only the face is tinted
+  const map = new PulseMap(SIZE);
+  let most = new Float32Array(SIZE * SIZE);
+  for (const {t, crop} of crops(12)) {
+    // The left half copied over the right: the pulse is everywhere
+    const tint = map.push(t, crop.map((v, i) => i % (3 * SIZE) < 1.5 * SIZE ? v : crop[i - 3 * (SIZE >> 1)]), mask);
+    most = most.map((m, c) => Math.max(m, tint[c]));
+  }
+  assert.ok(most.every((m, c) => mask[c] || m === 0), 'nothing off the face');
+  assert.ok(most.some(m => m > 0.3), 'the face reddens');
+});
+
 test('pinch: timed where the tips meet, between frames; wide or small, with jitter', () => {
   for (const [open, closed, noise] of [[1, 0.1, 0], [0.45, 0.2, 0], [0.6, 0.28, 0.008], [0.4, 0.15, 0.008]]) {
     const found = pinches(pinching(open, closed), {noise});
@@ -95,6 +119,20 @@ test('pinch: timed where the tips meet, between frames; wide or small, with jitt
   }
   const off = pinches(pinching(0.7, 0.2), {until: 60000}).map((at, k) => at - (300 + k * 800 + 120));
   assert.ok(Math.abs(off.reduce((a, b) => a + b) / off.length) < 12, 'no bias to speak of');
+});
+
+test('pinch: each one is told once as it begins, on its frame or up to three before', () => {
+  for (const [open, closed, noise] of [[1, 0.1, 0], [0.45, 0.2, 0], [0.6, 0.28, 0.008], [0.4, 0.15, 0.008]]) {
+    const d = new PinchDetector(), randn = rng(3), gap = pinching(open, closed), touches = [], found = [];
+    for (let t = 0, k = 0; t < 5000; t += 1000 / 30, k++) {
+      const at = d.push(t, gap(t) + noise * randn());
+      if (d.touch) touches.push(k);
+      if (at !== null) found.push(k);
+    }
+    assert.equal(touches.length, 6);
+    assert.ok(found.every((k, i) => k - touches[i] >= 0 && k - touches[i] <= 3), `${found.map((k, i) => k - touches[i])}`);
+    assert.ok(found.some((k, i) => k > touches[i]), 'sooner');
+  }
 });
 
 test('pinch: a closed hand, a jittering open hand and a slowly closing one that never meets do not pinch', () => {
@@ -117,17 +155,35 @@ test('pinch gap: in palm sizes, whatever the frame shape', () => {
   assert.ok(Math.abs(pinchGap(world) - 0.13 / 0.2) < 1e-9);
 });
 
-test('fingers apart: from tips together to a splayed hand', () => {
-  // A hand, palm 0.2 high; the five tips in a row, `gap` palm sizes apart
-  const hand = gap => {
+test('fingers apart: from side by side to a splayed hand, whatever the thumb does', () => {
+  // A hand, palm 0.2 high; the four fingertips in a row, `gap` palm sizes apart; the thumb's tip `thumb` palm sizes left of the index's
+  const hand = (gap, thumb = 1) => {
     const lm = Array.from({length: 21}, () => ({x: 0.5, y: 0.5}));
     lm[0] = {x: 0.5, y: 0.7};
-    [4, 8, 12, 16, 20].forEach((tip, i) => { lm[tip] = {x: 0.5 + (i - 2) * gap * 0.2, y: 0.3}; });
+    [8, 12, 16, 20].forEach((tip, i) => { lm[tip] = {x: 0.5 + i * gap * 0.2, y: 0.3}; });
+    lm[4] = {x: 0.5 - thumb * 0.2, y: 0.3};
     return lm;
   };
   assert.equal(fingerSpread(hand(0.2), 1), 0);
-  assert.ok(Math.abs(fingerSpread(hand(0.475), 1) - 0.5) < 1e-6);
-  assert.equal(fingerSpread(hand(0.8), 1), 1);
+  assert.equal(fingerSpread(hand(0.2, 2), 1), 0);
+  assert.ok(Math.abs(fingerSpread(hand(0.37), 1) - 0.5) < 1e-6, 'gaps a little over half a finger wide: half way');
+  assert.equal(fingerSpread(hand(0.6), 1), 1);
+  // The index finger at the thumb: not when the middle finger is as near
+  assert.equal(indexPinch(hand(0.3, 0.15)), true);
+  const neck = hand(0.2, 0.15);
+  neck[4] = {x: 0.52, y: 0.3};                // the thumb between index and middle
+  assert.equal(indexPinch(neck), false);
+});
+
+test('pinch: only with the index finger at the thumb, when it meets and the frame before', () => {
+  const run = index => {
+    const d = new PinchDetector(), gap = pinching(0.7, 0.2);
+    let n = 0, touches = 0;
+    for (let t = 0, k = 0; t < 5000; t += 1000 / 30, k++) { n += d.push(t, gap(t), index(k)) !== null; touches += d.touch; }
+    return [n, touches];
+  };
+  assert.deepEqual(run(() => true), [6, 6]);
+  assert.deepEqual(run(() => false), [0, 0]);
 });
 
 test('hands: two hands followed by where they are, whatever order they come in; one pinches', () => {
@@ -148,7 +204,7 @@ test('hands: two hands followed by where they are, whatever order they come in; 
   }
   assert.equal(found.length, 6);
   assert.ok(found.every(p => Math.abs(p.x - 0.27) < 0.05), 'at the pinching hand');
-  assert.deepEqual(hands.push(6000, [], [], 4 / 3), {pinches: [], spread: null, at: null, gap: null});
+  assert.deepEqual(hands.push(6000, [], [], 4 / 3), {touches: [], pinches: [], spread: null, at: null, gap: null});
 });
 
 test('calibration: 8 pinches that agree set the offset; scattered ones do not', () => {

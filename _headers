@@ -9,3 +9,14 @@
 # workers must start within 5 s: from the cache, they do
 /vendor/*
   Cache-Control: public, max-age=31536000, immutable
+
+# The icon and the picture of a shared link: other sites may show them
+/og.png
+  ! Cross-Origin-Resource-Policy
+  Cross-Origin-Resource-Policy: cross-origin
+/favicon.*
+  ! Cross-Origin-Resource-Policy
+  Cross-Origin-Resource-Policy: cross-origin
+/apple-touch-icon.png
+  ! Cross-Origin-Resource-Policy
+  Cross-Origin-Resource-Policy: cross-origin

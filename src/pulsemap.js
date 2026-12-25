@@ -13,7 +13,9 @@
 // The face's pulse P is the mean of p over the cells. A cell's weight is
 // its regression on P over the last seconds, cov(p, P) / var(P): 1 on
 // average, more where the skin pulses most, 0 where nothing does (eyes,
-// hair, background). The tint goes towards the weight times the pulse's
+// hair, background). Cells off the face (roi.js faceMask) draw nothing:
+// the light on a wall flickers with the room's, and with the camera's
+// exposure. The tint goes towards the weight times the pulse's
 // level now, so the skin that carries the pulse reddens on each beat. POS's
 // signal falls as blood fills the skin (blood absorbs green most), so the
 // level is highest at P's troughs.
@@ -69,9 +71,10 @@ export class PulseMap {
     this.level = 0;
   }
 
-  // One frame: capture time t (ms) and its crop (size·size·3 RGB in
-  // [0, 1], HWC). Returns the tint per cell, 0..1 (the same array each time)
-  push(t, crop) {
+  // One frame: capture time t (ms), its crop (size·size·3 RGB in
+  // [0, 1], HWC) and which cells are on the face (1 or 0 each; all, if
+  // left out). Returns the tint per cell, 0..1 (the same array each time)
+  push(t, crop, mask = null) {
     const {size, n, mean, filters, p1, p2, cov, weights, rows, tint} = this;
     if (this.tPrev === null || t - this.tPrev > MAX_GAP_MS) {
       this.reset();
@@ -116,7 +119,7 @@ export class PulseMap {
     for (let c = 0; c < n; c++) rows[c] = mean3(weights, c, 1, c % size);
     for (let c = 0; c < n; c++) {
       const u = Math.min(1, Math.max(0, (mean3(rows, c, size, c / size | 0) - WEIGHT_FLOOR) / (FULL_WEIGHT - WEIGHT_FLOOR)));
-      const target = u * u * (3 - 2 * u) * this.level;
+      const target = mask && !mask[c] ? 0 : u * u * (3 - 2 * u) * this.level;
       tint[c] += (target > tint[c] ? kRise : kFall) * (target - tint[c]);
     }
     return tint;

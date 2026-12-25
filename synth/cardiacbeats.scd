@@ -41,8 +41,10 @@ write.(\cb_kick, { |freq = 48, amp = 0.8, conf = 1, rel = 0.42|
   var sweep = EnvGen.ar(Env([freq * 7, freq * 4], [0.03], \exp));
   var knock = (SinOsc.ar(sweep) + (SinOsc.ar(sweep * 2) * 0.5))
     * EnvGen.ar(Env.perc(0.004, 0.15, 1, -4)) * (0.38 + (0.32 * c));
+  // A little off the knock's top: its edge, not its pitch
+  var soft = LPF.ar(knock, 900);
   var click = BPF.ar(WhiteNoise.ar, 2600, 0.7) * EnvGen.ar(Env.perc(0.001, 0.014, 1, -6)) * (0.08 + (0.24 * c));
-  var sig = (body + knock + click) * amp * c.linlin(0, 1, 0.62, 1);
+  var sig = (body + soft + click) * amp * c.linlin(0, 1, 0.62, 1);
   // The duck's envelope: down in 15 ms, back over most of the beat
   var k = EnvGen.ar(Env([0, 1, 0], [0.015, rel.max(0.4)], [1, 2]), doneAction: 2);
   Out.ar(mix, sig ! 2);
@@ -115,7 +117,7 @@ write.(\cb_bell, { |midi = 84, amp = 0.2, pan = 0, dry = 0.7, decay = 0.55, rati
 // and held at 9 kHz is mixed in and the sum is soft-clipped. Smooth: 4 ms
 // of attack, and a low-pass that closes from 15 kHz to 5 kHz as it rings,
 // so the tail is a soft wash and not a hiss. Half of it goes to the hall
-write.(\cb_crash, { |amp = 0.195, pan = 0, decay = 5, crunch = 0.45, wet = 0.5|
+write.(\cb_crash, { |amp = 0.175, pan = 0, decay = 5, crunch = 0.45, wet = 0.5|
   var env = EnvGen.ar(Env([0, 1, 0.5, 0], [0.004, 0.4, decay], [2, -2, -3]), doneAction: 2);
   var metal = Mix(Pulse.ar([205.3, 304.4, 369.6, 522.7, 540, 800] * 3, 0.5)) / 6;
   var sig = HPF.ar(BPF.ar(metal, 9500, 0.8, 2.5) + (metal * 0.4) + WhiteNoise.ar(0.35), 3400);

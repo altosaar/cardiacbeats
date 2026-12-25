@@ -34,7 +34,7 @@ const BROW_UP = [0.1, 0.4], BROW_DOWN = [0.18, 0.45];   // above rest: where it 
 // A gesture's onset, for an answer at once (conductor.js gesture, the
 // page's sprites): its target, unsmoothed, going over the first value;
 // armed again under the second
-const ONSET = {brow: [0.5, 0.2], near: [0.45, 0.2], raised: [0.45, 0.2], spread: [0.75, 0.5], lean: [0.5, 0.2], motion: [0.5, 0.2], frown: [0.5, 0.2]};
+const ONSET = {brow: [0.5, 0.2], near: [0.45, 0.2], raised: [0.45, 0.2], spread: [0.5, 0.35], lean: [0.5, 0.2], motion: [0.5, 0.2], frown: [0.5, 0.2]};
 const BLINK_HOLD_S = 0.4;        // the brows are held this long into a closure: a blink
 
 export const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
