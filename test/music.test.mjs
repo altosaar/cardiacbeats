@@ -19,14 +19,14 @@ function person({left = null, right = null} = {}) {
   return poseFeatures(lm, 4 / 3);
 }
 
-test('gestures: hands by the head, overhead, apart, and out of the picture', () => {
+test('gestures: hands by the head, overhead, and out of the picture', () => {
   const rest = person(), head = person({left: [0.13, 0.33], right: [-0.13, 0.33]});
-  assert.deepEqual([rest.near, rest.raised, rest.spread], [0, 0, REST.spread]);
+  assert.deepEqual([rest.near, rest.raised], [0, 0]);
   assert.ok(head.near > 0.95 && head.raised > 0.5, JSON.stringify(head));
   const one = person({left: [0.13, 0.33]});
   assert.ok(one.near > 0.5 && one.near < 0.75, `one hand ${one.near}`);
   const wide = person({left: [0.5, 0.55], right: [-0.5, 0.55]});
-  assert.ok(wide.spread > 0.9 && wide.near < 0.05, JSON.stringify(wide));
+  assert.ok(wide.near < 0.05, JSON.stringify(wide));
   const up = person({left: [0.4, 0.1], right: [-0.4, 0.1]});
   assert.ok(up.raised > 0.95 && up.near < 0.1, JSON.stringify(up));
   const lap = person({left: [0.1, 0.95], right: [-0.1, 0.95]});
@@ -187,7 +187,7 @@ test('conductor: the trend follows the heart, not the filter settling at the sta
 });
 
 test('gestures: each onset is noted once, at once, and again only after letting go', () => {
-  const g = new Gestures(), hands = v => ({near: v, raised: 0, spread: 0.3});
+  const g = new Gestures(), hands = v => ({near: v, raised: 0});
   g.pose(hands(0.1), 1);
   assert.deepEqual(g.take(), []);
   g.pose(hands(0.6), 1);
@@ -197,8 +197,11 @@ test('gestures: each onset is noted once, at once, and again only after letting 
   g.pose(hands(0.6), 1);
   assert.deepEqual(g.take(), [], 'not let go yet');
   g.pose(hands(0.1), 1);
-  g.pose({near: 0.6, raised: 0.7, spread: 0.9}, 1);
+  g.pose({near: 0.6, raised: 0.7}, 1);
+  g.fingers(0.9);
   assert.deepEqual(g.take(), ['near', 'raised', 'spread']);
+  g.fingers(null);
+  assert.equal(g.target.spread, REST.spread, 'no hand in sight');
   for (let i = 0; i < 40; i++) g.face(0.4);
   g.face(0.5);
   assert.deepEqual(g.take(), ['lean']);

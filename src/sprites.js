@@ -51,9 +51,9 @@ const KINDS = {
   near: [500, u => [[u < 0.35 || u > 0.7 ? 'spark' : 'glint', 0, 0, 1 - u]]],
   // Hands raised: an arrow rises from each
   raised: [500, u => [['arrow', 0, -9 * u, 1 - u]]],
-  // Hands apart: an angle moves outwards from each
-  spreadLeft: [500, u => [['left', -7 * u, 0, 1 - u]]],
-  spreadRight: [500, u => [['right', 7 * u, 0, 1 - u]]],
+  // Fingers apart: an angle moves out to each side of the hand
+  spreadLeft: [500, u => [['left', -4 - 7 * u, 0, 1 - u]]],
+  spreadRight: [500, u => [['right', 4 + 7 * u, 0, 1 - u]]],
   // Leaning in: the corners of the picture close in
   cornerA: [450, u => [['cornerA', 3 * u, 3 * u, 1 - u]]], cornerB: [450, u => [['cornerB', -3 * u, 3 * u, 1 - u]]],
   cornerC: [450, u => [['cornerC', 3 * u, -3 * u, 1 - u]]], cornerD: [450, u => [['cornerD', -3 * u, -3 * u, 1 - u]]],

@@ -16,7 +16,7 @@ import {SuperSonic} from '../vendor/supersonic@0.107.1/dist/supersonic.js';
 
 const VENDOR = new URL('../vendor/supersonic@0.107.1/', import.meta.url).href;
 const DEFS = new URL('../synth/defs/', import.meta.url).href;
-const SYNTHS = ['kick', 'voice', 'bass', 'padfx', 'bell', 'pluck', 'hall', 'master'].map(n => `cb_${n}`);
+const SYNTHS = ['kick', 'voice', 'bass', 'padfx', 'bell', 'pluck', 'crash', 'hall', 'master'].map(n => `cb_${n}`);
 export const MASTER_DELAY_S = 0.006;
 const GROUP = {voices: 100, fx: 101, hall: 102, master: 103};
 const NODE = {voice: 200, bass: 204, padfx: 210, hall: 211, master: 212};
@@ -135,6 +135,8 @@ export async function createSound() {
     bell(b) {
       if (b) send('/s_new', 'cb_bell', -1, 0, GROUP.voices, 'midi', b.midi, 'pan', b.pan, 'amp', b.amp);
     },
+    // Now: a pinch's crash, {amp, pan}
+    crash({amp, pan}) { send('/s_new', 'cb_crash', -1, 0, GROUP.voices, 'amp', amp, 'pan', pan); },
     mouth(v) { send('/n_set', NODE.padfx, 'mouth', v); },
     timbre({t60, shimmer, wet, damp, tone, near, stereo, detune, warm}) {
       send('/n_set', NODE.padfx, 'tone', tone, 'near', near, 'stereo', stereo, 'wet', wet);

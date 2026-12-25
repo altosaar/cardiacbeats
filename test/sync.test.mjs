@@ -6,7 +6,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {PulseMap, renderPulseMap} from '../src/pulsemap.js';
-import {PinchDetector, pinchGap} from '../src/pinch.js';
+import {PinchDetector, pinchGap, fingerSpread} from '../src/pinch.js';
 import {Calibration, MAX_OFFSET_MS} from '../src/taps.js';
 import {Pipeline} from '../src/pipeline.js';
 import {BoxFilter} from '../src/roi.js';
@@ -93,6 +93,19 @@ test('pinch gap: in palm sizes, whatever the frame shape', () => {
   lm[0] = {x: 0.5, y: 0.7}; lm[9] = {x: 0.5, y: 0.5};          // palm 0.2 of the height
   lm[4] = {x: 0.45, y: 0.3}; lm[8] = {x: 0.5, y: 0.3};         // tips 0.05 of the width apart
   assert.ok(Math.abs(pinchGap(lm, 4 / 3) - 0.05 * 4 / 3 / 0.2) < 1e-9);
+});
+
+test('fingers apart: from tips together to a splayed hand', () => {
+  // A hand, palm 0.2 high; the five tips in a row, `gap` palm sizes apart
+  const hand = gap => {
+    const lm = Array.from({length: 21}, () => ({x: 0.5, y: 0.5}));
+    lm[0] = {x: 0.5, y: 0.7};
+    [4, 8, 12, 16, 20].forEach((tip, i) => { lm[tip] = {x: 0.5 + (i - 2) * gap * 0.2, y: 0.3}; });
+    return lm;
+  };
+  assert.equal(fingerSpread(hand(0.2), 1), 0);
+  assert.ok(Math.abs(fingerSpread(hand(0.475), 1) - 0.5) < 1e-6);
+  assert.equal(fingerSpread(hand(0.8), 1), 1);
 });
 
 test('calibration: 8 pinches that agree set the offset; scattered ones do not', () => {

@@ -157,7 +157,7 @@ export class Conductor {
       near: () => tones(79, 96).slice(0, 2).map((m, i) => pluck(m, i, {tone: 0.85, pan: i ? 0.4 : -0.4})),
       // Hands up: four notes run to the top
       raised: () => tones(76, 100).slice(-4).map((m, i) => pluck(m, i, {amp: 0.11 + 0.015 * i, decay: 1.3})),
-      // Hands apart: the chord's low and high ends at once, far left and far right
+      // Fingers apart: the chord's low and high ends at once, far left and far right
       spread: () => { const all = tones(60, 96); return all.length ? [pluck(all[0], 0, {pan: -0.9, decay: 1.4}), pluck(all.at(-1), 0, {pan: 0.9, decay: 1.4})] : []; },
       // Leaning in: one low, warm note
       lean: () => tones(48, 62).slice(0, 1).map(m => pluck(m, 0, {amp: 0.2, tone: 0.15, decay: 1.5})),

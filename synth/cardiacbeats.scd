@@ -3,7 +3,7 @@
 //
 // Signal flow, by bus:
 //   voices ─► PAD ─► cb_padfx (mouth filter, vowel, duck) ─► MIX, SEND
-//   bells, arp ─────────────────────────────────────────► MIX, SEND
+//   bells, arp, crash ──────────────────────────────────► MIX, SEND
 //   SEND ─► cb_hall (8-line feedback delay network, shimmer) ─► MIX
 //   kick ─► MIX, and its envelope ─► KEY, which ducks the pad (10 dB, 17 dB
 //     below 220 Hz) and the hall (4 dB)
@@ -108,6 +108,22 @@ write.(\cb_bell, { |midi = 84, amp = 0.2, pan = 0, dry = 0.7, decay = 0.55, rati
   var st = Pan2.ar(LPF.ar(sig + pluck, 5200) * amp, pan);
   Out.ar(mix, st * dry);
   Out.ar(send, st * wet);
+});
+
+// A pinch: a crash cymbal, slow to die away. Six square waves at an 808
+// cymbal's ratios plus noise, high-passed. A little crunch: a copy sampled
+// and held at 9 kHz is mixed in and the sum is soft-clipped. Smooth: 4 ms
+// of attack, and a low-pass that closes from 15 kHz to 5 kHz as it rings,
+// so the tail is a soft wash and not a hiss. Half of it goes to the hall
+write.(\cb_crash, { |amp = 0.195, pan = 0, decay = 5, crunch = 0.45, wet = 0.5|
+  var env = EnvGen.ar(Env([0, 1, 0.5, 0], [0.004, 0.4, decay], [2, -2, -3]), doneAction: 2);
+  var metal = Mix(Pulse.ar([205.3, 304.4, 369.6, 522.7, 540, 800] * 3, 0.5)) / 6;
+  var sig = HPF.ar(BPF.ar(metal, 9500, 0.8, 2.5) + (metal * 0.4) + WhiteNoise.ar(0.35), 3400);
+  sig = ((sig + (Latch.ar(sig, Impulse.ar(9000)) * crunch)) * 1.5).tanh;
+  sig = LPF.ar(sig, EnvGen.ar(Env([15000, 10500, 5200], [0.4, decay], \exp)));
+  sig = Pan2.ar(sig * env * amp, pan);
+  Out.ar(mix, sig);
+  Out.ar(send, sig * wet);
 });
 
 // The arpeggio: a soft kalimba-like pluck

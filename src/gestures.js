@@ -3,7 +3,8 @@
 //
 //   near    hands by the head (both count more than one)
 //   raised  hands above the shoulders, 1 well overhead
-//   spread  distance between the hands, 0 together, 1 arms wide
+//   spread  how far apart the fingers of a hand are, 0 together, 1 splayed
+//           (pinch.js fingerSpread, from the hand worker)
 //   lean    −1 leaning back, +1 leaning in, against your usual distance
 //   motion  how much of the picture is moving
 //   brow    +1 eyebrows raised, −1 drawn down in a frown, against your own
@@ -42,7 +43,7 @@ export const ramp = (v, from, to) => clamp((v - from) / (to - from));
 const smooth = u => u * u * (3 - 2 * u);
 const mean = (a, b) => ({x: (a.x + b.x) / 2, y: (a.y + b.y) / 2});
 
-// One pose (33 landmarks, normalized to the frame) → {near, raised, spread,
+// One pose (33 landmarks, normalized to the frame) → {near, raised,
 // hands: [{x, y} | null, …]} or null without shoulders. aspect: width / height
 export function poseFeatures(lm, aspect) {
   const p = i => ({x: lm[i].x * aspect, y: lm[i].y});
@@ -58,7 +59,6 @@ export function poseFeatures(lm, aspect) {
   return {
     near: both(each(h => smooth(1 - ramp(Math.hypot(h.x - head.x, h.y - head.y) / width, 0.5, 1.05)))),
     raised: both(each(h => ramp((line - h.y) / width, 0, 1.3))),
-    spread: hands.every(Boolean) ? ramp(Math.hypot(hands[0].x - hands[1].x, hands[0].y - hands[1].y) / width, 0.3, 2.8) : REST.spread,
     hands: hands.map(h => h && {x: h.x / aspect, y: h.y}),
   };
 }
@@ -126,10 +126,16 @@ export class Gestures {
     this.onset('frown', -this.target.brow);
   }
 
+  // One result of the hand worker: how far the fingers are spread, 0..1,
+  // or null without a hand in sight
+  fingers(spread) {
+    this.onset('spread', this.target.spread = spread ?? REST.spread);
+  }
+
   // One result of the pose worker: features or null, diff = mean grey-level
   // change since its last frame
   pose(features, diff) {
-    for (const k of ['near', 'raised', 'spread']) this.onset(k, this.target[k] = features ? features[k] : REST[k]);
+    for (const k of ['near', 'raised']) this.onset(k, this.target[k] = features ? features[k] : REST[k]);
     if (!Number.isFinite(diff)) return;
     this.floor ??= diff;
     this.floor = diff < this.floor ? diff : this.floor + (diff - this.floor) / (MOTION_FLOOR_S * 12);

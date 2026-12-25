@@ -141,10 +141,14 @@ function startHands() {
     if (data.type !== 'hands') return;
     handBusy = false;
     handSeen = data.seen;
+    gestures.fingers(data.spread);
+    view.fingers(data.at);
     perf.handMs = data.ms;
     for (const p of data.pinches) {
       const {n, of, set} = pipe.pinch(p.t), now = performance.now();
       view.pinch(p, n, set, now);
+      // A crash where the hand is on the picture, louder when the run takes hold
+      sound?.crash({amp: set && n === of ? 0.27 : 0.195, pan: 0.6 * (1 - 2 * p.x)});
       // At once, in the camera's corner: the count, then what it did
       pinchNote = {until: now + PINCH_NOTE_MS, text: !n ? 'PINCH: WAIT FOR THE KICK' : n < of ? `PINCH ${n} OF ${of}`
         : set ? `PINCH ${n}: THE KICK IS ON YOUR PULSE (${signed(calibration.offset)} MS)` : `PINCH ${n}: TOO UNEVEN, KEEP TO YOUR PULSE`};
@@ -279,7 +283,7 @@ function rows(now) {
     ['BROWS', `${g.brow > 0.15 ? 'RAISED' : g.brow < -0.15 ? 'FROWN' : 'AT REST'}   ${signed(g.brow * 100)}   ${gestures.flashes} RAISES`],
     ['MOUTH', `FILTER ${f0(mouth.open * 100)} % OPEN`],
     ['HARMONY', h ? `${h.name}   IN ${h.key}   ${conductor.beatsPerChord(g)} BEATS PER CHORD` : '-'],
-    ['BODY', `HANDS NEAR HEAD ${pct(g.near)}   RAISED ${pct(g.raised)}   APART ${pct(g.spread)}   LEAN ${signed(g.lean * 100)}   MOTION ${pct(g.motion)}`],
+    ['BODY', `HANDS NEAR HEAD ${pct(g.near)}   RAISED ${pct(g.raised)}   FINGERS APART ${pct(g.spread)}   LEAN ${signed(g.lean * 100)}   MOTION ${pct(g.motion)}`],
     ['TENSION', `${pct(conductor.tension)}   HEART ${conductor.trend > 0.15 ? 'QUICKENING' : conductor.trend < -0.15 ? 'SLOWING' : 'STEADY'}   ${conductor.releases} RELEASES`],
     ['CAMERA', `EXPOSURE ${exposure}   FRAME TIMES: ${clock.toUpperCase()}`],
   ];

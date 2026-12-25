@@ -32,7 +32,8 @@ Whatever you do is answered at once, in sound and as pixel art over the
 camera, where it happens (`src/sprites.js`, on a 160×120 grid): a tear
 falls from an eye that blinks, the mouth's outline lights up as it opens,
 chevrons rise from raised brows and sink from a frown, the hands twinkle
-(near the head), send up arrows (raised) or angles outwards (apart), the
+(near the head) or send up arrows (raised), angles move out from a hand
+whose fingers spread, the
 picture's corners close in as you lean in, dust drifts when you move and
 motes rise when you are still again, and each pinch pops with its count. The question mark opens everything else over
 them: what each movement does to the sound, the buttons, the timeline, the
@@ -71,7 +72,8 @@ it.
 
 A pinch takes that offset out, with no keyboard: with two fingers of one
 hand on your neck, pinch thumb and index of the other on each pulse you
-feel. Each pinch is a tap: it pops on the video with its count, and the
+feel. Each pinch is a tap: it pops on the video with its count, a crash
+cymbal rings (slow to die away, on the side the hand is on), and the
 camera's corner counts it too (PINCH 3 OF 8). From the 8th
 pinch of a run on (pinches under 2 s apart), each sets the kicks' offset
 from the beat to the median of the run's last 16, if they agree (robust sd
@@ -150,10 +152,10 @@ that picture.
 | `src/beatfilter.js` | Kalman filter over beat numbers for late and out-of-order beats, and the kick clock (pure) |
 | `src/blinks.js` | Blink and wink detection from each eye's openness (pure) |
 | `src/taps.js` | Tap scoring, and the kicks' offset from runs of pinches (pure) |
-| `src/hand-worker.js` | Hands per frame, and their pinches |
-| `src/pinch.js` | A pinch from the gap between thumb and index tips, timed between frames (pure) |
+| `src/hand-worker.js` | Hands per frame: their pinches, and how far the fingers are spread |
+| `src/pinch.js` | A pinch from the gap between thumb and index tips, timed between frames; fingers apart (pure) |
 | `src/pose-worker.js` | Shoulders and hands from small frames, and how much of the picture moves |
-| `src/gestures.js` | Hands near the head, raised, apart; leaning; motion, as smooth controls (pure) |
+| `src/gestures.js` | Hands near the head, raised; fingers apart; leaning; motion, as smooth controls, and the moment each begins (pure) |
 | `src/harmony.js` | Keys, modes, chords and voice leading (pure) |
 | `src/conductor.js` | What the music does on each beat; tension and release (pure) |
 | `src/sound.js` | SuperCollider's engine (SuperSonic): events stamped with the time they should be heard |
@@ -322,10 +324,11 @@ three notes climb the chord into the first kick.
 | Heartbeat | The kick, tuned to the chord's root or fifth (49–69 Hz), its knock two and three octaves above; it ducks the pad (10 dB, more below 220 Hz) and the hall. Rounder and quieter while the beat filter is unsure |
 | Mouth | A resonant low-pass on the pad and formants from "oo" to "ah"; the resonance rises while it moves (+20 dB above 2 kHz fully open) |
 | Blink, wink | A short plucked chime on a chord tone, mostly dry |
+| Pinch | A crash cymbal: six square waves at an 808's ratios and noise, a little crunch (a copy held at 9 kHz, soft-clipped), a low-pass closing as it rings for about 5 s |
 | Eyebrows raised, frowning | Three quick notes climb the chord as they go up; brighter harmony and pad while raised, darker and warmer in a frown |
 | Hands near the head | Brighter modes (towards lydian), faster chords, more arpeggio |
 | Hands raised | Higher voices, a longer hall with an octave shimmer |
-| Hands apart | Wider voicings, stereo and arpeggio range |
+| Fingers apart | Wider voicings, stereo and arpeggio range (the mean gap between neighbouring fingertips of the widest hand, in palm sizes, from the hand model) |
 | Leaning in | Drier, warmer, closer; quartal chords |
 | Moving | Chords every 2 beats instead of 8, a denser arpeggio, more detuning |
 | Heart speeding up, slowing | The key moves up or down by fifths; brighter or darker, the hall longer as it slows |
@@ -333,7 +336,7 @@ three notes climb the chord into the first kick.
 
 Each of these also answers the moment it begins: the gesture's own short
 figure from the chord (two bright notes for hands by the head, a run to
-the top for hands up, the chord's two ends far left and right for hands
+the top for hands up, the chord's two ends far left and right for fingers
 apart, one low note for leaning in, three quick notes for moving, two
 falling dark ones for a frown), and a new chord on the very next kick. Hands
 are seen about 12 times a second, so their answer comes within about 0.1 s
