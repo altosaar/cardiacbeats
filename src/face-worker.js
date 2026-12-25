@@ -1,7 +1,12 @@
 // Face worker: per camera frame, MediaPipe's face landmarker, then (roi.js)
 //   - ME-rPPG's input: the bounding box of the face mesh, cut at full
 //     resolution and area-averaged to 36×36 RGB in [0, 1], as ME-rPPG's
-//     main.py, from this frame's landmarks (unsmoothed, as there);
+//     main.py, from this frame's landmarks (unsmoothed, as there). It goes
+//     straight to the model worker through a port, not by way of the page,
+//     whose drawing would hold it up;
+//   - the pulse map (pulsemap.js), as the picture to draw: of a crop of
+//     its own, from the face box held steady (roi.js BoxFilter), so the
+//     picture does not jump and each cell stays on the same skin;
 //   - each eye's openness for blinks.js and the eyebrows for gestures.js,
 //     from the landmarker's blendshape scores (0.5 ms a frame), and the
 //     mouth's aspect ratio.
@@ -11,7 +16,8 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import {FaceLandmarker, FilesetResolver} from '../vendor/tasks-vision@1.0.1/vision_bundle.mjs';
-import {faceBox, areaResize} from './roi.js';
+import {faceBox, areaResize, BoxFilter} from './roi.js';
+import {PulseMap, renderPulseMap} from './pulsemap.js';
 
 const WASM = new URL('../vendor/tasks-vision@1.0.1/wasm', import.meta.url).href;
 const MODEL = new URL('../vendor/face_landmarker@1/face_landmarker.task', import.meta.url).href;
@@ -23,11 +29,13 @@ const MOUTH = [13, 14, 61, 291];
 // The blendshape scores used, 0..1. Sides are the person's own
 const SCORES = ['eyeBlinkLeft', 'eyeBlinkRight', 'browInnerUp', 'browOuterUpLeft', 'browOuterUpRight', 'browDownLeft', 'browDownRight'];
 
-let landmarker = null;
+let landmarker = null, model = null;
+const pulse = new PulseMap(), steady = new BoxFilter();
 const whole = new OffscreenCanvas(1, 1), wholeCtx = whole.getContext('2d', {willReadFrequently: true});
 
 self.onmessage = async ({data}) => {
   if (data.type === 'init') {
+    model = data.port;
     try {
       const fileset = await FilesetResolver.forVisionTasks(WASM, true);
       landmarker = await FaceLandmarker.createFromOptions(fileset, {
@@ -39,16 +47,25 @@ self.onmessage = async ({data}) => {
     }
   } else if (data.type === 'frame') {
     const t0 = performance.now();
-    const out = process(data.bitmap);
+    const {input, map, ...out} = process(data.bitmap, data.t);
     data.bitmap.close();
-    self.postMessage({type: 'sample', t: data.t, ms: performance.now() - t0, ...out},
-      out.input ? [out.input.buffer] : []);
+    model.postMessage({t: data.t, crop: input}, input ? [input.buffer] : []);
+    self.postMessage({type: 'sample', t: data.t, ms: performance.now() - t0, map, ...out}, map ? [map.buffer] : []);
   }
 };
 
-function process(bitmap) {
+// The box (in frame pixels, inside the frame) cut at full resolution and
+// area-averaged to 36×36
+function cut(bitmap, {x, y, w, h}) {
+  const cw = Math.round(w), ch = Math.round(h);
+  if (whole.width !== cw || whole.height !== ch) [whole.width, whole.height] = [cw, ch];
+  wholeCtx.drawImage(bitmap, x, y, w, h, 0, 0, cw, ch);
+  return areaResize(wholeCtx.getImageData(0, 0, cw, ch).data, cw, ch);
+}
+
+function process(bitmap, t) {
   const found = landmarker.detect(bitmap), face = found.faceLandmarks[0];
-  if (!face) return {input: null, eyes: null, brows: null, mar: null};
+  if (!face) return {input: null, map: null, eyes: null, brows: null, mar: null, box: null};
   const {width: w, height: h} = bitmap;
   const score = {};
   for (const c of found.faceBlendshapes[0].categories) if (SCORES.includes(c.categoryName)) score[c.categoryName] = c.score;
@@ -60,11 +77,12 @@ function process(bitmap) {
   const mar = d(MOUTH[0], MOUTH[1]) / d(MOUTH[2], MOUTH[3]);    // lip gap / mouth width
   // ME-rPPG: the face mesh's bounding box at full resolution, area-averaged
   const fb = faceBox(face.slice(0, MESH_POINTS), w, h);
-  let input = null;
-  if (fb) {
-    if (whole.width !== fb.w || whole.height !== fb.h) [whole.width, whole.height] = [fb.w, fb.h];
-    wholeCtx.drawImage(bitmap, fb.x, fb.y, fb.w, fb.h, 0, 0, fb.w, fb.h);
-    input = areaResize(wholeCtx.getImageData(0, 0, fb.w, fb.h).data, fb.w, fb.h);
-  }
-  return {input, eyes, brows, mar, box: fb && {...fb, frameW: w, frameH: h}};
+  if (!fb) return {input: null, map: null, eyes, brows, mar, box: null};
+  // The picture: the steady box, kept inside the frame
+  const sb = steady.push(t, fb, w);
+  sb.x = Math.max(0, Math.min(w - sb.w, sb.x));
+  sb.y = Math.max(0, Math.min(h - sb.h, sb.y));
+  const crop = cut(bitmap, sb);
+  return {input: cut(bitmap, fb), map: renderPulseMap(crop, pulse.push(t, crop)), eyes, brows, mar,
+    box: {...sb, frameW: w, frameH: h}};
 }

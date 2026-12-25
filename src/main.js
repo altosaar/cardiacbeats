@@ -3,16 +3,22 @@
 //
 //   camera frame (capture.js) ─► face-worker (landmarks, 36×36 face crop,
 //     eye openness)
-//     ├─ model-worker: one ME-rPPG step per frame, in order ─► pipeline.js:
-//     │  window ─► stream beats + 10 s windows ─► fusion ─►
-//     │  beatfilter ─► conductor.js (chords, arpeggio) ─► sound.js: a kick
-//     │  and a flash per beat, the harmony around it
+//     ├─ by a port of its own ─► model-worker: one ME-rPPG step per frame,
+//     │  in order ─► pipeline.js: window ─► stream beats + 10 s windows ─►
+//     │  fusion ─► beatfilter ─► conductor.js (chords, arpeggio) ─►
+//     │  sound.js: a kick per beat from the first good window on, the
+//     │  harmony around it
+//     ├─ the pulse map of the crop ─► view.js
 //     ├─ blinks.js ─► a bell per blink, by side for a wink
 //     └─ mouth aspect ratio ─► the pad's filter
 //   every 80 ms ─► pose-worker (hands, shoulders, motion) ─► gestures.js ─►
 //     conductor.js: how bright, how fast, how open the harmony is
+//   camera frame ─► hand-worker (pinches) ─► pipeline.js: a tap that also
+//     sets the kicks' offset, kept in localStorage
 //
-// Space (or the TAP button) on each pulse you feel scores tap − kick.
+// The page shows the camera and the pulse map; the rest is behind the
+// question mark. Space (or the TAP button) on each pulse you feel scores
+// tap − kick.
 //
 // SPDX-License-Identifier: GPL-3.0-only
 
@@ -31,6 +37,8 @@ import {View} from './view.js';
 // fully open
 const MOUTH_FROM = 0.03, MOUTH_TO = 0.6;
 const POSE_EVERY_MS = 80;        // at least, and twice what a pose takes
+const HAND_IDLE_MS = 200;        // between looks for a hand while none is in sight
+const OFFSET_KEY = 'cardiacbeats.offset';
 const TIMBRE_MS = 100;
 const SETTLE_MS = 1500;           // auto-exposure settles before it is locked
 const READOUT_MS = 100;
@@ -39,67 +47,111 @@ const view = new View();
 preloadSound();                  // before the workers ask for their models
 const faceWorker = new Worker(new URL('./face-worker.js', import.meta.url), {type: 'module'});
 const modelWorker = new Worker(new URL('./model-worker.js', import.meta.url), {type: 'module'});
-// Every input is recorded, for SAVE SESSION (about 4 kB per second)
-const pipe = new Pipeline({record: true});
-const {filter, fusion, taps, win, marks} = pipe;
+// The face worker's crops go straight to the model worker
+const crops = new MessageChannel();
+modelWorker.postMessage({port: crops.port2}, [crops.port2]);
+// localStorage throws where storage is blocked: then the offset lasts the visit
+const stored = {
+  get: () => { try { return localStorage.getItem(OFFSET_KEY); } catch { return null; } },
+  set: v => { try { v === null ? localStorage.removeItem(OFFSET_KEY) : localStorage.setItem(OFFSET_KEY, v); } catch { /* blocked */ } },
+};
+const offsetAtStart = Number(stored.get()) || 0;
+// Every input is recorded, for SAVE THE SESSION (about 4 kB per second)
+const pipe = new Pipeline({record: true, offset: offsetAtStart});
+const {filter, fusion, taps, win, marks, calibration} = pipe;
 const blinks = new BlinkDetector();
 const blinkCount = {both: 0, left: 0, right: 0};
 const mouth = {mar: NaN, open: 0};
 const gestures = new Gestures(), conductor = new Conductor();
 
-const perf = {faceMs: NaN, modelMs: NaN, poseMs: NaN, late: 0, frames: 0, dropped: 0, modelErrors: 0};
-// Face-worker results waiting for ME-rPPG's step on the same frame, oldest first
-const pending = [];
-let started = false, exposure = '-', sound = null, camera = null;
+const perf = {faceMs: NaN, modelMs: NaN, poseMs: NaN, handMs: NaN, late: 0, frames: 0, dropped: 0, modelErrors: 0};
+let started = false, exposure = '-', clock = '-', sound = null, camera = null;
 let faceBusy = false, lastReadout = 0, lastTimbre = 0;
-let poseWorker = null, poseReady = false, poseBusy = false, lastPose = -Infinity, hands = null, sure = 0;
+let poseWorker = null, poseReady = false, poseBusy = false, lastPose = -Infinity, sure = 0;
+let handWorker = null, handReady = false, handBusy = false, handSeen = false, lastHand = -Infinity;
 
 const ready = name => worker => new Promise((ok, fail) => worker.addEventListener('message', ({data}) => {
   if (data.type === 'ready') { view.log(`${name} ready${data.threads ? ` (${data.threads} threads)` : ''}`); ok(); }
   if (data.type === 'error') { view.log(`${name}: ${data.message}`); fail(new Error(data.message)); }
 }));
-const workersReady = Promise.all([ready('face landmarker')(faceWorker), ready('me-rppg')(modelWorker)]);
-faceWorker.postMessage({type: 'init'});
+// Each model's sounds join as it is ready; a failure is in the log
+let faceReady = false, audio = null;
+ready('face landmarker')(faceWorker).then(() => { faceReady = true; }, () => {});
+ready('me-rppg')(modelWorker).catch(() => {});
+faceWorker.postMessage({type: 'init', port: crops.port1}, [crops.port1]);
 if (!crossOriginIsolated) view.log('not cross-origin isolated: coarse timers');
 
 // ---- per camera frame ------------------------------------------------------
 
-function onFrame({captureTime}) {
+function onFrame({captureTime, clock: c}) {
+  clock = c;
+  if (!faceReady) return;
   perf.frames++;
   // One frame in the worker at a time; a dropped frame is interpolated over
   if (faceBusy) { perf.dropped++; return; }
   faceBusy = true;
-  createImageBitmap(view.video).then(bitmap =>
-    faceWorker.postMessage({type: 'frame', t: captureTime, bitmap}, [bitmap]));
   // The pose model takes what time is left: never more than half a core
-  if (poseReady && !poseBusy && captureTime - lastPose >= Math.max(POSE_EVERY_MS, 2 * (perf.poseMs || 0))) {
-    poseBusy = true;
-    lastPose = captureTime;
-    createImageBitmap(view.video, {resizeWidth: 320, resizeQuality: 'low'}).then(bitmap =>
-      poseWorker.postMessage({type: 'frame', t: captureTime, bitmap}, [bitmap]));
-  }
+  const pose = poseReady && !poseBusy && captureTime - lastPose >= Math.max(POSE_EVERY_MS, 2 * (perf.poseMs || 0));
+  // Pinches are timed between frames: every frame while a hand is in sight
+  const hand = handReady && !handBusy && captureTime - lastHand >= (handSeen ? 0 : HAND_IDLE_MS);
+  if (pose) [poseBusy, lastPose] = [true, captureTime];
+  if (hand) [handBusy, lastHand] = [true, captureTime];
+  // The video is read once; the other workers get copies of that picture
+  // (a second read of the video in the same frame held the face worker up)
+  createImageBitmap(view.video).then(async bitmap => {
+    const copies = await Promise.all([pose && createImageBitmap(bitmap, {resizeWidth: 320, resizeQuality: 'low'}),
+      hand && createImageBitmap(bitmap)]);
+    faceWorker.postMessage({type: 'frame', t: captureTime, bitmap}, [bitmap]);
+    if (pose) poseWorker.postMessage({type: 'frame', t: captureTime, bitmap: copies[0]}, [copies[0]]);
+    if (hand) handWorker.postMessage({t: captureTime, bitmap: copies[1]}, [copies[1]]);
+  });
 }
 
-// Gestures are a bonus: without the pose model the page plays on
+// Gestures are a bonus: without the pose model the page plays on. The
+// hand worker starts once this one has loaded: two workers fetching
+// MediaPipe's wasm at once abort one of the streamed compilations
 function startPose() {
   poseWorker = new Worker(new URL('./pose-worker.js', import.meta.url), {type: 'module'});
   poseWorker.addEventListener('message', ({data}) => {
     if (data.type === 'ready') { poseReady = true; view.log('gestures ready'); }
     if (data.type === 'error') view.log(`no gestures: ${data.message}`);
+    if (data.type === 'ready' || data.type === 'error') startHands();
     if (data.type !== 'pose') return;
     poseBusy = false;
     perf.poseMs = data.ms;
-    hands = data.features?.hands ?? null;
     gestures.pose(data.features, data.diff);
   });
   poseWorker.postMessage({type: 'init'});
+}
+
+// Pinches are a bonus too. Each is a tap; a run of them sets the kicks'
+// offset (taps.js), which is kept for the next visit
+function startHands() {
+  handWorker = new Worker(new URL('./hand-worker.js', import.meta.url), {type: 'module'});
+  handWorker.addEventListener('message', ({data}) => {
+    if (data.type === 'ready') { handReady = true; view.log('pinches ready'); }
+    if (data.type === 'error') view.log(`no pinches: ${data.message}`);
+    if (data.type !== 'hands') return;
+    handBusy = false;
+    handSeen = data.seen;
+    perf.handMs = data.ms;
+    for (const p of data.pinches) {
+      const set = pipe.pinch(p.t);
+      view.pinch(p, set);
+      if (!set) continue;
+      stored.set(calibration.offset.toFixed(1));
+      view.log(`pinch sync: kicks ${signed(calibration.offset)} ms from the beat`);
+    }
+  });
+  handWorker.postMessage({type: 'init'});
 }
 
 faceWorker.addEventListener('message', ({data}) => {
   if (data.type !== 'sample') return;
   faceBusy = false;
   perf.faceMs = data.ms;
-  view.face(data, hands);
+  view.face(data);
+  if (data.map) view.map(data.map);
   gestures.face(data.box ? data.box.h / data.box.frameH : null);
   // Blinks: a bell as soon as an eye starts to close
   for (const e of blinks.push(data.t, data.eyes ?? null)) {
@@ -113,20 +165,15 @@ faceWorker.addEventListener('message', ({data}) => {
   mouth.mar = data.mar ?? NaN;
   mouth.open = ramp(data.mar ?? 0, MOUTH_FROM, MOUTH_TO);
   sound?.mouth(mouth.open);
-  // ME-rPPG's step on this frame; the pipeline gets its output in order
-  pending.push(data.t);
-  modelWorker.postMessage({t: data.t, crop: data.input}, data.input ? [data.input.buffer] : []);
 });
 
 // ---- per camera frame: ME-rPPG's output ------------------------------------
 
 modelWorker.addEventListener('message', ({data}) => {
   if (data.type !== 'rppg') return;
-  const t = pending.shift();
-  if (t !== data.t) throw new Error('model output out of order');
   if (data.error && !perf.modelErrors++) view.log(`me-rppg: ${data.error}`);
   if (Number.isFinite(data.ms)) perf.modelMs = data.ms;
-  if (pipe.sample(t, Number.isFinite(data.rppg) ? data.rppg : null, performance.now())) {
+  if (pipe.sample(data.t, Number.isFinite(data.rppg) ? data.rppg : null, performance.now())) {
     view.log('face lost or frames dropped: the 10 s window and ME-rPPG start over, the beat filter coasts');
   }
 });
@@ -143,22 +190,34 @@ function loop() {
     const c = filter.state(now), good = pipe.last?.gate.good && c.status === 'tracking';
     sure += 0.35 * ((good ? 1 : 0.35) * (1 - 0.7 * ramp(c.sigmaPhaseMs, 25, 90)) - sure);
     if (sound?.play(conductor.beat(tick, sure, g))) perf.late++;
-    setTimeout(() => view.flash(), tick.tPlay - performance.now());
   }
   if (sound && now - lastTimbre >= TIMBRE_MS) {
     lastTimbre = now;
     sound.timbre(conductor.timbre(g));
   }
-  view.timeline(now, marks);
-  if (now - lastReadout >= READOUT_MS) {
+  const readout = now - lastReadout >= READOUT_MS;
+  if (readout) {
     lastReadout = now;
-    view.readout(rows(now));
+    view.wait(waiting());
   }
+  // Behind the question mark
+  if (!view.infoOpen) return;
+  view.timeline(now, marks);
+  if (readout) view.readout(rows(now));
 }
 
 const f1 = v => Number.isFinite(v) ? v.toFixed(1) : '-';
 const f0 = v => Number.isFinite(v) ? Math.round(v).toString() : '-';
 const signed = v => Number.isFinite(v) ? (v >= 0 ? '+' : '') + Math.round(v) : '-';
+
+// From START to the first kick: how long until the first 10 s window is
+// full (it starts over when the face is lost); a full window that fails the
+// gate has no time to give, only what helps
+function waiting() {
+  if (!started || pipe.solid) return null;
+  const s = Math.ceil((LENGTH - win.t.length) / FS);
+  return s > 0 ? `DETECTING HEARTBEAT ${s} S` : 'DETECTING HEARTBEAT: SIT STILL AND FACE A LIGHT';
+}
 
 function status() {
   const last = pipe.last;
@@ -166,7 +225,7 @@ function status() {
   if (!pipe.face) return 'NO FACE';
   if (!win.full) return `WARMING UP: ${Math.ceil((LENGTH - win.t.length) / FS)} S`;
   if (!last) return 'FIRST WINDOW';
-  if (!last.gate.good) return last.gate.hint;
+  if (!last.gate.good) return `${last.gate.hint}${pipe.solid ? '' : ' (NO KICK YET)'}`;
   return last.gate.inRange ? 'GOOD' : `GOOD, BUT OUTSIDE THE VALIDATED ${GATE.range[0]}-${GATE.range[1]} BPM`;
 }
 
@@ -180,14 +239,15 @@ function rows(now) {
     ['BEAT FILTER', c.haveRate ? `${f1(c.bpm)} ± ${f1(c.sigmaBpm)} BPM   NEXT BEAT ± ${f0(c.sigmaPhaseMs)} MS   ${c.status.toUpperCase()}   ${c.beatsUsed} BEATS, ${c.beatsOutliers} OUTLIERS` : 'NO RATE YET'],
     ['BEAT SD', `WINDOW EDGE ${f0(s.sdModel)} MS (${s.nModel})   STREAM ${f0(s.sdStream)} MS (${s.nStream})   STREAM OFFSET ${signed(s.streamOffset)} MS`],
     ['TAPS', t.n ? `${t.n}   TAP - KICK ${signed(t.mean)} ± ${f0(t.sd)} MS   TAP RATE ${f1(t.bpm)} BPM` : 'TAP ON EACH PULSE YOU FEEL'],
-    ['TIMING', `FACE ${f1(perf.faceMs)} MS/FRAME   MODEL ${f1(perf.modelMs)} MS/FRAME   POSE ${f1(perf.poseMs)} MS   FRAMES DROPPED ${perf.dropped}/${perf.frames}   KICKS LATE ${perf.late}`],
+    ['PINCH SYNC', `KICKS ${signed(calibration.offset)} MS FROM THE BEAT   ${calibration.run.length} PINCHES IN THIS RUN`],
+    ['TIMING', `FACE ${f1(perf.faceMs)} MS/FRAME   MODEL ${f1(perf.modelMs)} MS/FRAME   POSE ${f1(perf.poseMs)} MS   HAND ${f1(perf.handMs)} MS   FRAMES DROPPED ${perf.dropped}/${perf.frames}   KICKS LATE ${perf.late}`],
     ['BLINKS', `${blinkCount.both} BLINKS   ${blinkCount.left} LEFT WINKS   ${blinkCount.right} RIGHT WINKS`],
     ['BROWS', `${g.brow > 0.15 ? 'RAISED' : g.brow < -0.15 ? 'FROWN' : 'AT REST'}   ${signed(g.brow * 100)}   ${gestures.flashes} RAISES`],
     ['MOUTH', `FILTER ${f0(mouth.open * 100)} % OPEN`],
     ['HARMONY', h ? `${h.name}   IN ${h.key}   ${conductor.beatsPerChord(g)} BEATS PER CHORD` : '-'],
     ['BODY', `HANDS NEAR HEAD ${pct(g.near)}   RAISED ${pct(g.raised)}   APART ${pct(g.spread)}   LEAN ${signed(g.lean * 100)}   MOTION ${pct(g.motion)}`],
     ['TENSION', `${pct(conductor.tension)}   HEART ${conductor.trend > 0.15 ? 'QUICKENING' : conductor.trend < -0.15 ? 'SLOWING' : 'STEADY'}   ${conductor.releases} RELEASES`],
-    ['CAMERA', `EXPOSURE ${exposure}`],
+    ['CAMERA', `EXPOSURE ${exposure}   FRAME TIMES: ${clock.toUpperCase()}`],
   ];
 }
 
@@ -208,35 +268,40 @@ async function lockExposure(track) {
   }
 }
 
+// One click: the pad comes in as soon as the sound engine runs; the bells,
+// the mouth and the gestures as their models are ready; the kick on the
+// first window that passes the gate (pipeline.js)
 async function start() {
   view.startButton.disabled = true;
-  const audio = createSound();    // inside the click, for autoplay
+  // Inside the click, for autoplay; once, however often the camera is retried
+  audio ??= createSound().then(s => {
+    sound = s;
+    sound.play(conductor.open(performance.now() + 50));
+    view.log('sound on: the pad now, each sound as its model is ready, the kick on the first good window');
+  }, e => view.log(`sound off: ${e.message}`));
+  let track;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({
       video: {width: 640, height: 480, frameRate: 30, facingMode: 'user'}, audio: false});
     view.video.srcObject = stream;
     await view.video.play();
-    const track = stream.getVideoTracks()[0], s = track.getSettings();
+    track = stream.getVideoTracks()[0];
+    const s = track.getSettings();
     camera = {label: track.label, width: s.width, height: s.height, frameRate: s.frameRate};
     view.log(`camera ${s.width}x${s.height} at ${s.frameRate} fps`);
-    await workersReady;
-    await new Promise(ok => setTimeout(ok, SETTLE_MS));
-    exposure = await lockExposure(track);
   } catch (e) {
     view.log(`camera: ${e.message}`);
+    view.startButton.textContent = `NO CAMERA (${e.message}). TRY AGAIN`;
     view.startButton.disabled = false;
     return;
   }
-  try {
-    sound = await audio;
-    view.log('sound on: a kick on each predicted beat, with the harmony around it');
-  } catch (e) {
-    view.log(`sound off: ${e.message}`);
-  }
   started = true;
+  view.startButton.hidden = true;
   frameClock(view.video, onFrame);
   startPose();
   view.tapButton.disabled = view.resetTapsButton.disabled = view.saveButton.disabled = false;
+  await new Promise(ok => setTimeout(ok, SETTLE_MS));
+  exposure = await lockExposure(track);
 }
 
 function tap(t) {
@@ -249,9 +314,14 @@ function tap(t) {
 view.startButton.addEventListener('click', start);
 view.tapButton.addEventListener('pointerdown', e => tap(e.timeStamp));
 view.resetTapsButton.addEventListener('click', () => pipe.resetTaps());
+view.resetSyncButton.addEventListener('click', () => {
+  calibration.offset = 0;
+  calibration.run = [];
+  stored.set(null);
+});
 // The whole session as JSON, for node test/replay.mjs
 view.saveButton.addEventListener('click', () => {
-  const session = pipe.session({userAgent: navigator.userAgent, camera, exposure, perf,
+  const session = pipe.session({userAgent: navigator.userAgent, camera, exposure, clock, perf, offset: offsetAtStart,
     savedAt: new Date().toISOString()});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(session)], {type: 'application/json'}));
@@ -275,6 +345,6 @@ for (const type of ['keydown', 'keypress', 'keyup']) {
 // The display loop, and so the kicks, stop in a hidden tab: so does the rest
 document.addEventListener('visibilitychange', () => sound?.on(!document.hidden));
 
-window.cardiacbeats = {pipe, filter, fusion, taps, win, perf, marks, blinks, mouth, gestures, conductor,
+window.cardiacbeats = {pipe, filter, fusion, taps, calibration, win, perf, marks, blinks, mouth, gestures, conductor,
   get sound() { return sound; }};   // for the console and tests
 requestAnimationFrame(loop);

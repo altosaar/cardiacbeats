@@ -9,31 +9,47 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header>CARDIACBEATS: YOUR PULSE IS THE KICK. OPEN YOUR MOUTH, BLINK, RAISE YOUR BROWS OR HANDS, LEAN IN, THEN BE STILL</header>
-  <main>
-    <div class="controls">
+  <button id="help" aria-label="What is this?" aria-expanded="false" aria-controls="info">?</button>
+  <main class="stage">
+    <div class="camera">
+      <video id="video" playsinline muted></video>
+      <canvas id="overlay"></canvas>
       <button id="start">START</button>
-      <button id="tap" disabled>TAP ON EACH PULSE (SPACE)</button>
-      <button id="reset-taps" disabled>RESET TAPS</button>
-      <button id="save" disabled>SAVE SESSION</button>
+      <div id="wait" hidden></div>
+    </div>
+    <canvas id="map" width="36" height="36" title="pulse map"></canvas>
+  </main>
+  <aside id="info" hidden>
+    <p>Your camera measures your heart rate. Each heartbeat pushes blood into the skin of your face, and the colour of the skin changes a little. A model finds these changes in the video and predicts your next heartbeat. The video stays on this device.</p>
+    <p>The large picture shows the camera, with a box around the area that the model reads. The small picture shows that area: skin that changes with your pulse becomes red on each beat.</p>
+    <p>You hear a kick drum on each heartbeat. The kick starts when the signal is good, usually after 10 seconds. For a good signal, sit still and face a light.</p>
+    <p>Your face and hands change the music:</p>
+    <dl id="sounds">
+      <dt>Open your mouth</dt><dd>The soft chords become brighter, from "oo" to "ah"</dd>
+      <dt>Blink</dt><dd>A bell rings</dd>
+      <dt>Wink</dt><dd>A bell rings on the side of that eye</dd>
+      <dt>Raise your eyebrows</dt><dd>Three notes go up, and the chords become brighter</dd>
+      <dt>Frown</dt><dd>The chords become darker and warmer</dd>
+      <dt>Put your hands near your head</dt><dd>The chords become brighter and change faster</dd>
+      <dt>Raise your hands</dt><dd>The notes go higher, and the echo becomes longer</dd>
+      <dt>Move your hands apart</dt><dd>The sound becomes wider</dd>
+      <dt>Lean in</dt><dd>The sound becomes closer and warmer</dd>
+      <dt>Move</dt><dd>The chords change faster, and more notes play</dd>
+      <dt>Stay still after you move</dt><dd>The music relaxes, and bells go up</dd>
+    </dl>
+    <p>You can move the kick onto the pulse that you feel. Put two fingers of one hand on your neck. With the other hand, pinch your thumb and index finger together on each pulse. After 8 pinches the kick moves onto your pulse, and the page remembers the change.</p>
+    <p>The buttons, the graph and the numbers below are for tests. The graph shows the last 8 seconds: the pulse signal (window, stream), the kicks and your taps.</p>
+    <div class="controls">
+      <button id="tap" disabled>Tap on each pulse (space)</button>
+      <button id="reset-taps" disabled>Clear the taps</button>
+      <button id="reset-sync">Clear the pinch change</button>
+      <button id="save" disabled>Save the session</button>
     </div>
     <canvas id="strip"></canvas>
-    <section class="stage">
-      <div class="camera">
-        <video id="video" playsinline muted></video>
-        <canvas id="overlay"></canvas>
-      </div>
-      <div class="side">
-        <canvas id="crop" width="36" height="36" title="model input: 36×36 face crop"></canvas>
-        <div id="beat" class="beat">BEAT</div>
-      </div>
-    </section>
-    <section class="details">
-      <dl id="readout"></dl>
-      <pre id="log"></pre>
-    </section>
-    <footer><a href="https://github.com/altosaar/cardiacbeats">SOURCE CODE</a> (AGPL-3.0, WITH SUPERSONIC BY SAM AARON)</footer>
-  </main>
+    <dl id="readout"></dl>
+    <pre id="log"></pre>
+    <footer><a href="https://github.com/altosaar/cardiacbeats">Source code</a> (AGPL-3.0, with SuperSonic by Sam Aaron)</footer>
+  </aside>
   <script type="module" src="src/main.js"></script>
 </body>
 </html>

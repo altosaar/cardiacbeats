@@ -3,10 +3,12 @@
 //
 // SPDX-License-Identifier: GPL-3.0-only
 
-// Calls onFrame({now, captureTime, presentedFrames, dropped}) once per new
-// frame. Uses requestVideoFrameCallback, else requestAnimationFrame with a
-// change in currentTime. captureTime falls back to receiveTime, then to the
-// callback's now. Returns a stop function.
+// Calls onFrame({now, captureTime, clock, presentedFrames, dropped}) once
+// per new frame. Uses requestVideoFrameCallback, else requestAnimationFrame
+// with a change in currentTime. captureTime falls back to receiveTime, then
+// to the callback's now; clock names which it is ('capture', 'receive' or
+// 'callback'): the later ones stamp every frame, and so every beat, late by
+// the camera's delay. Returns a stop function.
 export function frameClock(video, onFrame) {
   let stopped = false, lastFrame, lastTime;
   if ('requestVideoFrameCallback' in video) {
@@ -17,7 +19,7 @@ export function frameClock(video, onFrame) {
       const dropped = lastFrame === undefined ? 0 : Math.max(0, metadata.presentedFrames - lastFrame - 1);
       lastFrame = metadata.presentedFrames;
       onFrame({now, captureTime: metadata.captureTime ?? metadata.receiveTime ?? now,
-        presentedFrames: metadata.presentedFrames, dropped});
+        clock: metadata.captureTime ? 'capture' : metadata.receiveTime ? 'receive' : 'callback', presentedFrames: metadata.presentedFrames, dropped});
     };
     video.requestVideoFrameCallback(callback);
   } else {
@@ -26,7 +28,7 @@ export function frameClock(video, onFrame) {
       requestAnimationFrame(callback);
       if (video.currentTime === lastTime || video.readyState < 2) return;
       lastTime = video.currentTime;
-      onFrame({now, captureTime: now, presentedFrames: undefined, dropped: 0});
+      onFrame({now, captureTime: now, clock: 'callback', presentedFrames: undefined, dropped: 0});
     };
     requestAnimationFrame(callback);
   }

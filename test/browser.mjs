@@ -36,13 +36,24 @@ page.on('console', m => { if (m.type() === 'error' && !m.text().includes('XNNPAC
 await page.goto(`http://localhost:${server.address().port}/`);
 await page.click('#start');
 // On a slow line (--mbps), the seconds count from when everything has loaded
-await page.waitForFunction(() => /sound (on|off)/i.test(document.getElementById('log').textContent), null, {timeout: 120000});
+await page.waitForFunction(() => ['sound (on|off)', 'face landmarker ready', 'me-rppg ready']
+  .every(p => new RegExp(p, 'i').test(document.getElementById('log').textContent)), null, {timeout: 120000});
+// The readout is only kept up while it is in sight
+await page.click('#help');
 await page.waitForTimeout(seconds * 1000);
 
-const result = await page.evaluate(() => {
+const result = await page.evaluate(async () => {
   const {filter, fusion, perf, marks, mouth, conductor, sound} = window.cardiacbeats;
   const rows = Object.fromEntries([...document.querySelectorAll('#readout dt')].map(dt => [dt.textContent, dt.nextElementSibling.textContent]));
-  return {rows, log: document.getElementById('log').textContent, filter: filter.state(performance.now()),
+  // The pulse map's red cells at their most over two beats
+  let red = 0;
+  for (let k = 0; k < 40; k++, await new Promise(ok => setTimeout(ok, 50))) {
+    const map = document.getElementById('map').getContext('2d').getImageData(0, 0, 36, 36).data;
+    let n = 0;
+    for (let i = 0; i < map.length; i += 4) if (map[i] > map[i + 1] + 8) n++;
+    red = Math.max(red, n);
+  }
+  return {rows, red, startHidden: document.getElementById('start').hidden, log: document.getElementById('log').textContent, filter: filter.state(performance.now()),
     fusion: fusion.stats(), perf, kicks: marks.kicks.length, isolated: crossOriginIsolated,
     mouth: mouth.open, chords: conductor.harmony.recent.length, audio: sound?.load() ?? {}, audioState: sound?.context.state};
 });
@@ -75,6 +86,9 @@ else checks.push(['no blinks on a face that does not blink', nBlinks === 0, resu
 checks.push(['the mouth filter stays closed', result.mouth < 0.1, result.rows.MOUTH]);
 checks.push(['chords follow the beat', result.chords >= 2, `${result.chords}: ${result.rows.HARMONY}`]);
 checks.push(['the audio engine keeps up', result.audio.audioHealthPct >= 95 && result.audioState === 'running', `${result.audio.audioHealthPct} %`]);
+checks.push(['the pulse map shows a pulse on the face', result.red >= 50, `${result.red} of 1296 cells red`]);
+checks.push(['the start button is gone', result.startHidden, '']);
+checks.push(['pinches run, under 60 ms a frame', result.perf.handMs < 60, `${result.perf.handMs?.toFixed(1)} ms`]);
 checks.push(['gestures run, under 60 ms a pose', result.perf.poseMs < 60, `${result.perf.poseMs?.toFixed(1)} ms`]);
 let failed = 0;
 for (const [name, ok, detail] of checks) {

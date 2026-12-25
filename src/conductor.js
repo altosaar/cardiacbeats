@@ -40,6 +40,15 @@ export class Conductor {
     return [8, 6, 4, 3, 2][Math.min(4, Math.floor(drive * 5.2))];
   }
 
+  // Before the first beat: the chord the pad comes in on, at t (ms). The
+  // first change comes a chord's length of beats after the first kick
+  open(t, g = REST) {
+    const chord = this.harmony.next({brightness: this.brightness(g), trend: 0, spread: g.spread, lean: g.lean,
+      raised: g.raised, energy: 0, home: false});
+    this.sinceChord = 0;
+    return [{kind: 'chord', t, chord, release: false, glideS: 1.8}];
+  }
+
   // One kick at tPlay (ms) at the filter's bpm; sure 0..1
   beat({tPlay, bpm}, sure, g = REST) {
     const period = 60000 / bpm, dt = this.tLast === null ? period / 1000 : (tPlay - this.tLast) / 1000;
@@ -119,7 +128,7 @@ export class Conductor {
     const tones = this.harmony.tones(79, 96);
     if (!tones.length) return null;
     const at = {left: 0, both: Math.floor(tones.length / 2), right: tones.length - 1}[eyes];
-    return {midi: tones[at], pan: {left: -0.75, both: 0, right: 0.75}[eyes], amp: 0.15};
+    return {midi: tones[at], pan: {left: -0.75, both: 0, right: 0.75}[eyes], amp: 0.1125};
   }
 
   // The eyebrows go up: three quick notes climbing the chord, from t (ms)

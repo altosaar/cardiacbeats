@@ -1,7 +1,7 @@
 # cardiacbeats
 
 Webcam heart rate in the browser from ME-rPPG alone, played as music: a
-synthesized kick and a flash on every predicted beat, so you can check it
+synthesized kick on every predicted beat, so you can check it
 against your own pulse, and a slow harmony around it that your mouth,
 eyes, hands and stillness shape (see [Sound](#sound)). Everything
 runs on the device; no video or signal leaves it. It implements
@@ -13,9 +13,17 @@ without POS since 2026-12-22; see [Model](#model).
 node test/serve.mjs            # then http://localhost:8080/
 ```
 
-Press START (camera and sound in one click). Kicks start after a few beats
-and then never stop: without data the beat filter coasts on its last rate
-(BEAT FILTER: COASTING) while its uncertainty grows. Desktop Chrome or
+Press START (camera and sound in one click). The pad comes in as soon as
+the sound engine runs; the bells, the mouth and the gestures join as their
+models are ready; the kick starts on the first 10 s window that passes the
+gate (until then a line in the camera's corner counts down to that window),
+and then never stops: without data the beat filter coasts on its last
+rate (BEAT FILTER: COASTING) while its uncertainty grows.
+
+The page shows two pictures: the camera with the face box, and the
+[pulse map](#pulse-map). The question mark opens everything else over
+them: what each movement does to the sound, the buttons, the timeline, the
+readout, the log and the link to the source. Desktop Chrome or
 Edge. Deployed at <https://cardiacbeats.pages.dev/> (Cloudflare Pages):
 `npm run deploy` uploads the committed files of `HEAD` (`git archive`), and
 `_headers` sets the cross-origin isolation headers that the local server
@@ -29,10 +37,10 @@ the version this replaced and how to restore it.
 ## The carotid test
 
 Sit still facing the camera in even light, two fingers on your carotid.
-Once STATUS reads GOOD, press space (or the TAP button) on every pulse you
-feel. The TAPS row shows tap − kick as mean ± sd in ms over the last 30
+Once STATUS reads GOOD (behind the question mark), press space (or the TAP
+button) on every pulse you feel. The TAPS row shows tap − kick as mean ± sd in ms over the last 30
 taps (positive means you felt the pulse after the kick), and the BPM of
-your taps as a reference. It only measures; nothing moves the kicks, so a
+your taps as a reference. Taps only measure; they do not move the kicks, so a
 bias stays visible. Speed your heart up (stand, then sit) and watch the
 BEAT FILTER rate and the kicks follow.
 
@@ -40,11 +48,28 @@ The kick marks the peak of ME-rPPG's (negated) rPPG signal. On PURE that
 comes near the trough of the finger PPG, near the start of the pulse wave
 (assuming PURE's PPG rises with blood volume). Your carotid is
 closer to the heart than your face, so a small constant offset is
-expected; the TAPS row measures it.
+expected; the TAPS row measures it. Without a capture time from the browser
+(CAMERA: FRAME TIMES reads RECEIVE or CALLBACK) the camera's delay adds to
+it.
+
+### Pinch sync
+
+A pinch takes that offset out, with no keyboard: with two fingers of one
+hand on your neck, pinch thumb and index of the other on each pulse you
+feel. Each pinch is a tap (a square marks it on the video). From the 8th
+pinch of a run on (pinches under 2 s apart), each sets the kicks' offset
+from the beat to the median of the run's last 16, if they agree (robust sd
+within 80 ms; the square is then filled); scattered pinches change nothing.
+The offset (at most ± 300 ms) is kept in `localStorage`; CLEAR THE PINCH CHANGE
+clears it. A pinch is the gap between the two tips closing below 0.35 palm
+sizes after being above 0.55, timed between frames on the line through the
+two around it. It is on the camera's clock, as the face is, so the camera's
+delay cancels. The offset removes a constant; it does not make noisy beats
+less noisy (TAPS: ± ms). The thresholds are untested on real hands so far.
 
 Light from the front, even across the face, matters most.
 
-SAVE SESSION downloads everything the pipeline saw (per frame ME-rPPG's
+SAVE THE SESSION downloads everything the pipeline saw (per frame ME-rPPG's
 output with its arrival time; taps, kicks; about 3 kB per second, no
 video).
 `node test/replay.mjs session.json` replays it offline through
@@ -62,7 +87,10 @@ camera frame (capture.js: rVFC, capture time)
   └─ face-worker: MediaPipe face landmarker (IMAGE mode, every frame)
        ├─ eye aspect ratio per eye → blinks.js → a bell on each close
        ├─ mouth aspect ratio → the pad's filter
-       └─ face mesh bounding box → 36×36 by area (cv2 INTER_AREA) →
+       ├─ the face box held steady (One Euro) → its own 36×36 crop →
+       │    pulsemap.js: POS per cell → the pulse map
+       └─ face mesh bounding box → 36×36 by area (cv2 INTER_AREA) → by a
+            port, not through the page →
             model-worker: one ME-rPPG step per frame (ONNX, wasm, 1 thread,
             recurrent state) → one rPPG sample
               └─ window.js: exact 30 Hz grid, last 300 samples (restart,
@@ -73,20 +101,27 @@ camera frame (capture.js: rVFC, capture time)
   fusion.js: quality gate, stream offset, match rate and sds learned online
   beatfilter.js: Kalman filter over beats → kick clock ─► conductor.js:
        the kick, chords (harmony.js) and arpeggio of each beat ─► sound.js:
-       SuperSonic (synth/cardiacbeats.scd) + flash
+       SuperSonic (synth/cardiacbeats.scd)
 camera frame, about 12 a second
   └─ pose-worker: MediaPipe pose landmarker (lite), picture motion ─►
        gestures.js ─► conductor.js
+camera frame, every one while a hand is in sight (else 5 a second)
+  └─ hand-worker: MediaPipe hand landmarker ─► pinch.js ─► a tap, and
+       the kicks' offset (taps.js)
 ```
+
+The video is read once per frame; the pose and hand workers get copies of
+that picture.
 
 | File | Role |
 | --- | --- |
-| `index.html`, `style.css` | The page: one font size, black and white, dark |
+| `index.html`, `style.css` | The page: the camera and the pulse map; the rest behind the question mark. Black and white, thin rules, the pulse in red |
 | `src/main.js` | Browser glue: camera, workers, sound, blinks, readout, controls |
 | `src/pipeline.js` | The signal path from samples to kicks, recordable and replayable (pure) |
 | `src/capture.js` | Frame clock: one callback per camera frame with its capture time |
 | `src/face-worker.js` | Landmarks, eye and mouth openness, ME-rPPG's crop per frame |
-| `src/roi.js` | ME-rPPG's face box and area resize (pure) |
+| `src/roi.js` | ME-rPPG's face box and area resize; the steady box for the picture (pure) |
+| `src/pulsemap.js` | The pulse map: POS per cell of the crop, and its picture (pure) |
 | `src/window.js` | Resampling to 30 Hz and the 300-sample window (pure) |
 | `src/model-worker.js` | ME-rPPG on ONNX Runtime Web, one step per frame, in order |
 | `src/merppg.js` | ME-rPPG's step: crop, frame interval and recurrent state in, one sample out; restarts on a gap (pure) |
@@ -96,7 +131,9 @@ camera frame, about 12 a second
 | `src/fusion.js` | Gate, and window and stream beats into the filter, each with its sd (pure) |
 | `src/beatfilter.js` | Kalman filter over beat numbers for late and out-of-order beats, and the kick clock (pure) |
 | `src/blinks.js` | Blink and wink detection from each eye's openness (pure) |
-| `src/taps.js` | Tap scoring (pure) |
+| `src/taps.js` | Tap scoring, and the kicks' offset from runs of pinches (pure) |
+| `src/hand-worker.js` | Hands per frame, and their pinches |
+| `src/pinch.js` | A pinch from the gap between thumb and index tips, timed between frames (pure) |
 | `src/pose-worker.js` | Shoulders and hands from small frames, and how much of the picture moves |
 | `src/gestures.js` | Hands near the head, raised, apart; leaning; motion, as smooth controls (pure) |
 | `src/harmony.js` | Keys, modes, chords and voice leading (pure) |
@@ -183,6 +220,37 @@ medians), so the match rate seldom turns it off. A POS stream in its place
 (roughly the design before; its own gate approximated) missed 56.5 % on
 PURE and 38.2 % on the 130 MMPD sessions.
 
+### Pulse map
+
+The second picture is the face as a 36×36 crop in grey, red where the
+skin's colour follows the pulse. It is POS (Wang et al. 2017) on every
+cell: each colour over its running mean, the projections G − B and
+G + B − 2R band-passed, combined as POS does. A cell's weight is its
+regression on the whole face's pulse over the last 3 s (1 on average,
+0 where nothing pulses: eyes, hair, background); the tint is the weight
+times the pulse's level now, so the skin reddens on each beat. It shows
+what an rPPG method works from, not ME-rPPG's own computation, and it takes
+no part in the beat timing. The signal is mostly in green (blood absorbs
+it most); red is only the colour it is drawn in. A moving head changes
+every cell far more than the pulse does, so the map means something on a
+still face only.
+
+The crop for the map comes from the face box held steady by a One Euro
+filter (0.4 Hz at rest, faster with speed), so the picture does not jump
+and each cell stays on the same skin; the box on the video is that one.
+ME-rPPG still gets the unsmoothed box, as it was trained.
+
+### Speed
+
+Per frame on an M1 in Firefox: face landmarker 17 ms, ME-rPPG 7.5 ms, in
+separate workers. Neither model nor its runtime was changed. The crop goes
+from the face worker to the model worker by a port, without waiting for the
+page's drawing, and the area resize uses flat typed arrays (1.45 → 0.37 ms
+for a 300×380 box in Node, same arithmetic, same output). Kicks are
+predicted 400 ms ahead, so none of this moves them: a constant offset is
+physiology and the camera's timestamps ([Pinch sync](#pinch-sync)), and
+scatter is signal quality.
+
 ### Blinks and eyebrows
 
 The face landmarker's blendshape scores (0.5 ms a frame more) give each
@@ -219,13 +287,14 @@ landmarks. From 0.03 to 0.6 it opens the pad's filter, every frame.
 
 SuperSonic 0.107.1 (SuperCollider's scsynth in an AudioWorklet) plays the
 SynthDefs of `synth/cardiacbeats.scd`. The kick is always exactly the beat
-filter's: nothing quantizes or moves it. All else hangs from it.
+filter's, plus the pinch sync's constant offset: nothing quantizes it. All
+else hangs from it. Before the first kick the pad holds its opening chord.
 
 | You | The sound |
 | --- | --- |
-| Heartbeat | The kick, tuned to the chord's root or fifth; it ducks the pad and hall. Rounder and quieter while the beat filter is unsure |
+| Heartbeat | The kick, tuned to the chord's root or fifth (49–69 Hz), its knock two and three octaves above; it ducks the pad (10 dB, more below 220 Hz) and the hall. Rounder and quieter while the beat filter is unsure |
 | Mouth | A resonant low-pass on the pad and formants from "oo" to "ah"; the resonance rises while it moves (+20 dB above 2 kHz fully open) |
-| Blink, wink | A bell on a chord tone, nearly all of it in the hall |
+| Blink, wink | A short plucked chime on a chord tone, mostly dry |
 | Eyebrows raised, frowning | Three quick notes climb the chord as they go up; brighter harmony and pad while raised, darker and warmer in a frown |
 | Hands near the head | Brighter modes (towards lydian), faster chords, more arpeggio |
 | Hands raised | Higher voices, a longer hall with an octave shimmer |
@@ -310,7 +379,7 @@ the output, which puts its peaks near the trough of PURE's finger PPG
 
 ```
 npm install                                   # Playwright, for the browser test only
-npm test                                      # Node: golden vectors, ME-rPPG parity, crop, window, filter, fusion, blinks, harmony, gestures
+npm test                                      # Node: golden vectors, ME-rPPG parity, crop, window, filter, fusion, blinks, harmony, gestures, pulse map, pinch, sync
 node test/browser.mjs --mbps 30               # the same on a slow line, as a first visit
 node test/sound.mjs                           # the sound engine in Chrome, recorded: kick timing, loudness, peaks (needs ffmpeg)
 node test/make-y4m.mjs [--variant blink]      # the synthetic face as a fake-camera video (about 200 MB, not committed)
@@ -329,7 +398,7 @@ run on the simulated heart, including a poor stream; the blink detector runs on
 seven seeded eye traces (blinks, winks, looking down, glasses, 15 Hz, a
 lost face, blendshape scores). `browser.mjs` runs the page on Chrome's
 fake camera and checks the HR, the kicks, the model time (about 8–12 ms
-per frame on an M1 Max, headless) and, on the blink variant, the blinks and
+per frame on an M1 Max, headless), the pulse map, that the hand worker runs and, on the blink variant, the blinks and
 winks.
 
 ## Previous architecture
@@ -387,7 +456,7 @@ GPL-3.0, inherited from heartbeat-js. See [LICENSE](LICENSE).
 `state.json` by `tools/import-merppg.mjs`.
 
 Vendored: MediaPipe Tasks Vision 1.0.1 and the face landmarker model
-(Apache-2.0), the pose landmarker lite model (Apache-2.0), ONNX Runtime
+(Apache-2.0), the pose landmarker lite and hand landmarker models (Apache-2.0), ONNX Runtime
 Web 1.30.0 (MIT), SuperSonic 0.107.1 (AGPL-3.0-or-later, Sam Aaron; includes
 SuperCollider's scsynth, GPL). With SuperSonic the page as a whole is under
 AGPL terms: whoever uses the site must be offered its source.

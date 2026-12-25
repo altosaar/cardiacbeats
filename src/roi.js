@@ -27,21 +27,22 @@ export function faceBox(landmarks, frameW, frameH) {
 }
 
 // Area weights of cv2.resize(INTER_AREA) along one axis, shrinking n source
-// pixels to m: for each output pixel, [[source index, weight], ...]. Each
-// output covers n / m source pixels; partial pixels count by their overlap
-// (cv2 drops overlaps of 1e-3 or less). Enlarging (n < m) uses the same
-// overlap rule, which differs from cv2's bilinear there.
+// pixels to m: output pixel d sums w[k] × source pixel idx[k] over k from
+// from[d] to from[d + 1]. Each output covers n / m source pixels; partial
+// pixels count by their overlap (cv2 drops overlaps of 1e-3 or less).
+// Enlarging (n < m) uses the same overlap rule, which differs from cv2's
+// bilinear there.
 function areaWeights(n, m) {
-  const scale = n / m, out = [];
+  const scale = n / m, from = new Int32Array(m + 1), idx = [], w = [];
   for (let d = 0; d < m; d++) {
-    const a = d * scale, b = Math.min(n, a + scale), ws = [];
+    const a = d * scale, b = Math.min(n, a + scale);
     for (let i = Math.floor(a); i < Math.ceil(b); i++) {
       const overlap = Math.min(i + 1, b) - Math.max(i, a);
-      if (overlap > 1e-3) ws.push([i, overlap / Math.min(scale, n - a)]);
+      if (overlap > 1e-3) { idx.push(i); w.push(overlap / Math.min(scale, n - a)); }
     }
-    out.push(ws);
+    from[d + 1] = idx.length;
   }
-  return out;
+  return {from, idx: Int32Array.from(idx), w: Float64Array.from(w)};
 }
 
 // An RGBA image (w × h, 0–255) to size × size RGB in [0, 1] by area
@@ -50,28 +51,64 @@ function areaWeights(n, m) {
 export function areaResize(rgba, w, h, size = MODEL_SIZE) {
   const wx = areaWeights(w, size), wy = areaWeights(h, size);
   const rows = new Float64Array(h * size * 3);     // horizontal pass
-  for (let y = 0; y < h; y++) {
-    for (let d = 0; d < size; d++) {
+  for (let y = 0, o = 0; y < h; y++) {
+    for (let d = 0; d < size; d++, o += 3) {
       let r = 0, g = 0, b = 0;
-      for (const [i, k] of wx[d]) {
-        const p = 4 * (y * w + i);
-        r += k * rgba[p]; g += k * rgba[p + 1]; b += k * rgba[p + 2];
+      for (let k = wx.from[d]; k < wx.from[d + 1]; k++) {
+        const p = 4 * (y * w + wx.idx[k]), c = wx.w[k];
+        r += c * rgba[p]; g += c * rgba[p + 1]; b += c * rgba[p + 2];
       }
-      const o = 3 * (y * size + d);
       rows[o] = r; rows[o + 1] = g; rows[o + 2] = b;
     }
   }
   const out = new Float32Array(size * size * 3);
-  for (let d = 0; d < size; d++) {
-    for (let x = 0; x < size; x++) {
+  for (let d = 0, o = 0; d < size; d++) {
+    for (let x = 0; x < size; x++, o += 3) {
       let r = 0, g = 0, b = 0;
-      for (const [i, k] of wy[d]) {
-        const o = 3 * (i * size + x);
-        r += k * rows[o]; g += k * rows[o + 1]; b += k * rows[o + 2];
+      for (let k = wy.from[d]; k < wy.from[d + 1]; k++) {
+        const p = 3 * (wy.idx[k] * size + x), c = wy.w[k];
+        r += c * rows[p]; g += c * rows[p + 1]; b += c * rows[p + 2];
       }
-      const o = 3 * (d * size + x);
       out[o] = r / 255; out[o + 1] = g / 255; out[o + 2] = b / 255;
     }
   }
   return out;
+}
+
+// The face box held steady, for the pulse map and the box drawn on the
+// video: the landmarks' box jitters by a pixel or two from frame to frame,
+// which ME-rPPG was trained with but which makes a picture jump. A One Euro
+// filter (Casiez et al. 2012) on the box's centre and size: a low-pass
+// whose cut-off rises with speed, so a still face is held still and a
+// moving one is followed without lag. The cut-off is MIN_CUTOFF_HZ at
+// rest, plus BETA Hz per frame width a second.
+const MIN_CUTOFF_HZ = 0.4, BETA = 8, SPEED_CUTOFF_HZ = 1;
+
+export class BoxFilter {
+  constructor() { this.reset(); }
+
+  reset() {
+    this.tPrev = null;
+    this.v = null;                // centre x, centre y, w, h
+    this.speed = [0, 0, 0, 0];
+  }
+
+  // The box {x, y, w, h} of the frame at t (ms), in a frame frameW wide.
+  // Returns the steady box (not rounded). Starts over after gapMs
+  push(t, box, frameW, gapMs = 200) {
+    const raw = [box.x + box.w / 2, box.y + box.h / 2, box.w, box.h];
+    if (this.tPrev === null || t - this.tPrev > gapMs) {
+      this.reset();
+      this.v = raw;
+    } else if (t > this.tPrev) {
+      const dt = (t - this.tPrev) / 1000, gain = hz => { const r = 2 * Math.PI * hz * dt; return r / (r + 1); };
+      raw.forEach((x, i) => {
+        this.speed[i] += gain(SPEED_CUTOFF_HZ) * ((x - this.v[i]) / dt - this.speed[i]);
+        this.v[i] += gain(MIN_CUTOFF_HZ + BETA * Math.abs(this.speed[i]) / frameW) * (x - this.v[i]);
+      });
+    }
+    this.tPrev = t;
+    const [cx, cy, w, h] = this.v;
+    return {x: cx - w / 2, y: cy - h / 2, w, h};
+  }
 }

@@ -1,12 +1,11 @@
-// The page: readout table, face box, model crop, beat square, timeline
-// strip and log. Draws only; main.js decides what to show.
+// The page: the camera with the face box, and the pulse map; behind the
+// question mark, the readout table, timeline strip and log. Draws only;
+// main.js decides what to show.
 //
 // SPDX-License-Identifier: GPL-3.0-only
 
-import {MODEL_SIZE} from './roi.js';
-
 const FG = '#fff';
-const FLASH_MS = 100;
+const PINCH_MS = 150;            // a pinch's mark stays this long
 const PAST_MS = 8000;
 const AHEAD_MS = 600;
 const LABEL_W = 64;
@@ -32,14 +31,34 @@ export class View {
     this.resetTapsButton = $('reset-taps');
     this.saveButton = $('save');
     this.readoutEl = $('readout');
-    this.beatEl = $('beat');
-    this.cropCtx = $('crop').getContext('2d');
+    this.resetSyncButton = $('reset-sync');
+    this.mapCtx = $('map').getContext('2d');
     this.overlay = $('overlay');
     this.strip = $('strip');
     this.logEl = $('log');
     this.lines = [];
     this.rows = new Map();
+    this.pinched = null;
+    const help = $('help'), info = $('info');
+    const show = open => {
+      info.hidden = !open;
+      help.textContent = open ? '×' : '?';
+      help.setAttribute('aria-expanded', open);
+    };
+    help.addEventListener('click', () => show(info.hidden));
+    document.addEventListener('keydown', e => { if (e.key === 'Escape') show(false); });
+    this.info = info;
   }
+
+  // The line in the camera's corner; null takes it away
+  wait(text) {
+    const el = this.waitEl ??= $('wait');
+    el.hidden = text === null;
+    if (text !== null && el.textContent !== text) el.textContent = text;
+  }
+
+  // Whether the readout, timeline and log are in sight
+  get infoOpen() { return !this.info.hidden; }
 
   log(message) {
     this.lines.push(message);
@@ -63,34 +82,32 @@ export class View {
     }
   }
 
-  // ME-rPPG's face box over the video, a square on each hand seen, and the
-  // model's 36×36 input
-  face({box, input}, hands) {
+  // A pinch seen at {x, y} (normalized to the frame): marked for a moment,
+  // filled when it set the kicks' offset
+  pinch(point, set) {
+    this.pinched = {...point, set, until: performance.now() + PINCH_MS};
+  }
+
+  // ME-rPPG's face box over the video, and a square on a pinch
+  face({box}) {
     const {ctx, w, h} = fit(this.overlay);
     ctx.clearRect(0, 0, w, h);
-    if (box) {
-      // object-fit: cover
-      const s = Math.max(w / box.frameW, h / box.frameH);
-      const ox = (w - box.frameW * s) / 2, oy = (h - box.frameH * s) / 2;
-      ctx.strokeStyle = FG;
-      ctx.lineWidth = 3;
-      ctx.strokeRect(ox + box.x * s, oy + box.y * s, box.w * s, box.h * s);
-      for (const p of hands ?? []) if (p) ctx.strokeRect(ox + p.x * box.frameW * s - 12, oy + p.y * box.frameH * s - 12, 24, 24);
-    }
-    if (input) {
-      const img = this.cropImage ??= this.cropCtx.createImageData(MODEL_SIZE, MODEL_SIZE);
-      for (let i = 0; i < MODEL_SIZE * MODEL_SIZE; i++) {
-        for (let c = 0; c < 3; c++) img.data[4 * i + c] = 255 * input[3 * i + c];
-        img.data[4 * i + 3] = 255;
-      }
-      this.cropCtx.putImageData(img, 0, 0);
+    if (!box) return;
+    // object-fit: cover
+    const s = Math.max(w / box.frameW, h / box.frameH);
+    const ox = (w - box.frameW * s) / 2, oy = (h - box.frameH * s) / 2;
+    ctx.strokeStyle = ctx.fillStyle = FG;
+    ctx.lineWidth = 1.5;
+    ctx.strokeRect(ox + box.x * s, oy + box.y * s, box.w * s, box.h * s);
+    const p = this.pinched;
+    if (p && performance.now() < p.until) {
+      ctx[p.set ? 'fillRect' : 'strokeRect'](ox + p.x * box.frameW * s - 12, oy + p.y * box.frameH * s - 12, 24, 24);
     }
   }
 
-  flash() {
-    this.beatEl.classList.add('on');
-    clearTimeout(this.flashTimer);
-    this.flashTimer = setTimeout(() => this.beatEl.classList.remove('on'), FLASH_MS);
+  // The pulse map: RGBA bytes for its canvas (pulsemap.js)
+  map(rgba) {
+    this.mapCtx.putImageData(new ImageData(rgba, this.mapCtx.canvas.width), 0, 0);
   }
 
   // Timeline, now at the right minus AHEAD_MS. Waves: [[t, y], ...];
@@ -105,7 +122,7 @@ export class View {
     const rowH = h / 4, x0 = Math.max(LABEL_W, 16 + Math.max(...labels.map(l => ctx.measureText(l).width)));
     const x = t => x0 + (t - (now - PAST_MS)) / (PAST_MS + AHEAD_MS) * (w - x0);
     labels.forEach((label, i) => ctx.fillText(label, 8, (i + 0.5) * rowH));
-    ctx.lineWidth = 3;
+    ctx.lineWidth = 1;
     ctx.beginPath();
     for (let i = 1; i < 4; i++) { ctx.moveTo(0, i * rowH); ctx.lineTo(w, i * rowH); }
     ctx.moveTo(x0, 0); ctx.lineTo(x0, h);
@@ -116,7 +133,7 @@ export class View {
       if (vis.length < 2) return;
       const peak = Math.max(...vis.map(([, y]) => Math.abs(y))) || 1;
       const mid = (row + 0.5) * rowH, amp = 0.4 * rowH / peak;
-      ctx.lineWidth = 2;
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
       vis.forEach(([t, y], i) => ctx[i ? 'lineTo' : 'moveTo'](x(t), mid - y * amp));
       ctx.stroke();

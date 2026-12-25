@@ -1,5 +1,5 @@
 # The Node tests (golden vectors, ONNX parity, window, beat filter, fusion
-# on a simulated heart, blinks), then the page end to end in Chromium on the
+# on a simulated heart, blinks, pulse map, pinch sync), then the page end to end in Chromium on the
 # synthetic face through the fake camera.
 name: ci
 on: [push, pull_request]

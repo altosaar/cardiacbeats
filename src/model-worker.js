@@ -1,5 +1,6 @@
 // Model worker: ME-rPPG (merppg.js) on ONNX Runtime Web's wasm backend,
-// one step per camera frame, in order.
+// one step per camera frame, in order. The crops come from the face worker
+// through a port the page hands over; the samples go to the page.
 //
 // SPDX-License-Identifier: GPL-3.0-only
 
@@ -32,10 +33,12 @@ async function step({t, crop}) {
   }
 }
 
-// One message per camera frame, {t, crop} or {t, crop: null} (no face),
-// each answered in order with {type: 'rppg', t, rppg}. Steps are chained:
-// each needs the state the one before left
+// One message per camera frame on the port, {t, crop} or {t, crop: null}
+// (no face), each answered in order to the page with {type: 'rppg', t,
+// rppg}. Steps are chained: each needs the state the one before left
 let queue = Promise.resolve();
 self.onmessage = ({data}) => {
-  queue = queue.then(() => step(data)).then(r => self.postMessage({type: 'rppg', ...r}));
+  data.port.onmessage = ({data}) => {
+    queue = queue.then(() => step(data)).then(r => self.postMessage({type: 'rppg', ...r}));
+  };
 };

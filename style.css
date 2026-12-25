@@ -1,61 +1,51 @@
-/* Neobrutalist, dark: black and white only, one font size, no shadows */
+/* Dark, black and white, thin rules, no shadows; one font size on the page
+   and a larger one, by the window's width, behind the question mark. The
+   one colour is the pulse map's red */
 :root {
   --fg: #fff;
   --bg: #000;
-  --rule: 3px solid var(--fg);
+  --rule: 1px solid var(--fg);
+  --gap: 16px;
+  --help: 48px;
   color-scheme: dark;
 }
 
 * {
   box-sizing: border-box;
   margin: 0;
-  font: 700 16px/1.4 ui-monospace, Menlo, Consolas, monospace;
+  font: 400 16px/1.4 ui-monospace, Menlo, Consolas, monospace;
   color: var(--fg);
   text-transform: uppercase;
   border-radius: 0;
   box-shadow: none;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 body {
   background: var(--bg);
-  padding: 16px;
+  padding: var(--gap);
 }
 
-header, main > *, .stage > *, .details > * {
-  border: var(--rule);
-}
-
-header, main {
-  max-width: 980px;
-}
-
-header, footer {
-  padding: 8px 12px;
-}
-
-header {
-  margin-bottom: 16px;
-}
-
-main {
-  display: grid;
-  gap: 16px;
-}
-
+/* The page: the camera and the pulse map, as large as the window allows
+   (4:3 beside 1:1 at the same height is 7:3 in all) */
 .stage {
   display: grid;
-  grid-template-columns: 1fr 200px;
-  gap: 16px;
-  border: none;
+  grid-template-columns: 4fr 3fr;
+  gap: var(--gap);
+  max-width: calc((100dvh - var(--help) - 3 * var(--gap)) * 7 / 3);
+  margin: 0 auto;
 }
 
 .camera {
   position: relative;
   aspect-ratio: 4 / 3;
-  background: var(--bg);
+  border: var(--rule);
 }
 
-/* Mirrored like a mirror; grey so the page stays black and white */
+/* Mirrored like a mirror; grey so only the pulse has colour */
 #video, #overlay {
   position: absolute;
   inset: 0;
@@ -69,61 +59,94 @@ main {
   filter: grayscale(1);
 }
 
-.side {
-  display: grid;
-  grid-template-rows: auto 1fr;
-  border: none;
-  gap: 16px;
-}
-
-#crop {
+#map {
   width: 100%;
   aspect-ratio: 1;
   border: var(--rule);
-  filter: grayscale(1);
   image-rendering: pixelated;
   transform: scaleX(-1);
 }
 
-.beat {
+#start {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  max-width: 90%;
+}
+
+/* While the first heartbeat is looked for: small, in a corner of the camera */
+#wait {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  padding: 4px 8px;
+  background: var(--bg);
+  opacity: 0.7;
+}
+
+/* The question mark, and everything it reveals over the page */
+#help {
+  display: block;
+  position: relative;
+  z-index: 2;
+  width: var(--help);
+  height: var(--help);
+  padding: 0;
+  margin: 0 0 var(--gap) auto;
+}
+
+#info {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  overflow-y: auto;
+  padding: calc(var(--help) + 2 * var(--gap)) var(--gap) var(--gap);
+  background: rgb(0 0 0 / 0.9);
   display: grid;
-  place-items: center;
+  gap: var(--gap);
+  align-content: start;
+}
+
+#info, #info * {
+  font-size: clamp(16px, 1.5vw, 28px);
+}
+
+#info > :not(.controls), #start {
   border: var(--rule);
 }
 
-.beat.on {
-  background: var(--fg);
-  color: var(--bg);
+#info > p, footer {
+  padding: 8px 12px;
 }
 
-#readout {
+dl {
   display: grid;
   grid-template-columns: max-content 1fr;
 }
 
-#readout dt, #readout dd {
+dt, dd {
   padding: 4px 12px;
   border-bottom: var(--rule);
 }
 
-#readout dt {
+dt {
   border-right: var(--rule);
 }
 
-#readout dt:nth-last-child(2), #readout dd:last-child {
+dt:nth-last-child(2), dd:last-child {
   border-bottom: none;
 }
 
 #strip {
   width: 100%;
-  height: 160px;
+  height: 10em;
   display: block;
 }
 
 .controls {
   display: flex;
-  border: none;
-  gap: 16px;
+  gap: var(--gap);
   flex-wrap: wrap;
 }
 
@@ -145,23 +168,15 @@ button:disabled {
   cursor: default;
 }
 
-/* The metrics, and the log beside them as tall as they are */
-.details {
-  display: grid;
-  grid-template-columns: 3fr 2fr;
-  gap: 16px;
-  border: none;
-}
-
 #log {
   padding: 8px 12px;
-  min-height: 7.2em;
+  height: 11.2em;
   overflow-y: auto;
   white-space: pre-wrap;
-  contain: size;
 }
 
 @media (max-width: 640px) {
-  .stage, .details { grid-template-columns: 1fr; }
-  .side { grid-template-columns: 96px 1fr; grid-template-rows: none; }
+  .stage { grid-template-columns: 1fr; }
+  dl { grid-template-columns: 1fr; }
+  dt { border-right: none; border-bottom: none; padding-bottom: 0; }
 }

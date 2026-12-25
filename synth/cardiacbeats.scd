@@ -5,7 +5,8 @@
 //   voices ─► PAD ─► cb_padfx (mouth filter, vowel, duck) ─► MIX, SEND
 //   bells, arp ─────────────────────────────────────────► MIX, SEND
 //   SEND ─► cb_hall (8-line feedback delay network, shimmer) ─► MIX
-//   kick ─► MIX, and its envelope ─► KEY, which ducks the pad and the hall
+//   kick ─► MIX, and its envelope ─► KEY, which ducks the pad (10 dB, 17 dB
+//     below 220 Hz) and the hall (4 dB)
 //   MIX ─► cb_master (compressor, room, tape, limiter) ─► speakers
 //
 // No LocalBuf, LocalIn or LocalOut: SuperSonic ignores them in SynthDefs
@@ -25,18 +26,22 @@ var duck = { |sig, k, broad, low|
   ((sig - lows) * (k * broad.neg).dbamp) + (lows * (k * (broad + low).neg).dbamp)
 };
 
-// The heartbeat. Its first sample is the beat: no fade-in beyond 1 ms.
+// The heartbeat. The click starts on the beat, within 1 ms; the knock
+// comes in over 4 ms and rings for 150 ms, and the body swells in over
+// 6 ms while its pitch falls, for weight without a hard edge. freq follows the harmony (sound.js: the chord's root or fifth),
+// and the knock lands two and three octaves above it, so what phones and laptops
+// play of the kick (nothing below about 200 Hz) is in tune with the chord.
 // conf 0..1 is how sure the beat filter is: an unsure kick is rounder and
-// a little quieter. The knock (about 4 × freq) and the click carry the beat
-// on phones and laptops, which play nothing below about 200 Hz
+// a little quieter
 write.(\cb_kick, { |freq = 48, amp = 0.8, conf = 1, rel = 0.42|
   var c = conf.clip(0, 1);
-  var pitch = EnvGen.ar(Env([freq * 6, freq * 2, freq], [0.016, 0.075], \exp));
-  var env = EnvGen.ar(Env([0, 1, 0.75, 0], [0.001, 0.07, 0.33], [0, -2, -4]));
+  var pitch = EnvGen.ar(Env([freq * 6, freq * 2, freq], [0.018, 0.095], \exp));
+  var env = EnvGen.ar(Env([0, 1, 0.75, 0], [0.006, 0.08, 0.33], [2, -2, -4]));
   var body = (SinOsc.ar(pitch) * env * (1.3 + (1.4 * c))).tanh * 0.6;
-  var knock = SinOsc.ar(EnvGen.ar(Env([freq * 7, freq * 4.2], [0.03], \exp)))
-    * EnvGen.ar(Env.perc(0.001, 0.09, 1, -5)) * (0.34 + (0.3 * c));
-  var click = BPF.ar(WhiteNoise.ar, 2600, 0.7) * EnvGen.ar(Env.perc(0.0003, 0.011, 1, -6)) * (0.1 + (0.35 * c));
+  var sweep = EnvGen.ar(Env([freq * 7, freq * 4], [0.03], \exp));
+  var knock = (SinOsc.ar(sweep) + (SinOsc.ar(sweep * 2) * 0.5))
+    * EnvGen.ar(Env.perc(0.004, 0.15, 1, -4)) * (0.38 + (0.32 * c));
+  var click = BPF.ar(WhiteNoise.ar, 2600, 0.7) * EnvGen.ar(Env.perc(0.001, 0.014, 1, -6)) * (0.08 + (0.24 * c));
   var sig = (body + knock + click) * amp * c.linlin(0, 1, 0.62, 1);
   // The duck's envelope: down in 15 ms, back over most of the beat
   var k = EnvGen.ar(Env([0, 1, 0], [0.015, rel.max(0.4)], [1, 2]), doneAction: 2);
@@ -71,7 +76,7 @@ write.(\cb_bass, { |midi = 36, glide = 0.7, amp = 0.2, gate = 1|
 // The pad through your mouth: a resonant low-pass follows its opening, and
 // three formants go from "oo" to "ah" with it. The resonance rises while
 // the mouth moves, so it squelches rather than just brightening
-write.(\cb_padfx, { |mouth = 0, tone = 0.5, near = 0, stereo = 1, wet = 0.4, depth = 7|
+write.(\cb_padfx, { |mouth = 0, tone = 0.5, near = 0, stereo = 1, wet = 0.4, depth = 10|
   var in = In.ar(pad, 2), k = In.ar(key, 1);
   var m = Lag2.kr(mouth.clip(0, 1), 0.045), t = Lag.kr(tone, 0.8), n = Lag.kr(near, 0.6);
   var moving = LagUD.kr((m - Lag.kr(m, 0.18)).abs * 5, 0.02, 0.35).clip(0, 1);
@@ -89,16 +94,20 @@ write.(\cb_padfx, { |mouth = 0, tone = 0.5, near = 0, stereo = 1, wet = 0.4, dep
   Out.ar(send, HPF.ar(sig, 180) * Lag.kr(wet, 0.5));
 });
 
-// A blink: a glass bell, nearly all of it in the hall, and a breath of air
-write.(\cb_bell, { |midi = 84, amp = 0.2, pan = 0, dry = 0.22, decay = 2.6, ratio = 3.5|
+// A blink: a plucked chime, short and mostly dry, like a pizzicato, with
+// 8 ms of attack so it does not click. Its
+// overtone is an octave up and gone in a tenth of a second (a harmonic
+// pluck, not a glassy clang); the top is rolled off, and a third of it
+// goes to the hall
+write.(\cb_bell, { |midi = 84, amp = 0.2, pan = 0, dry = 0.7, decay = 0.55, ratio = 2, wet = 0.35|
   var hz = midi.midicps;
-  var env = EnvGen.ar(Env.perc(0.003, decay, 1, -5), doneAction: 2);
-  var mod = SinOsc.ar(hz * ratio) * hz * EnvGen.ar(Env.perc(0.001, decay * 0.35, 2.2, -6));
+  var env = EnvGen.ar(Env.perc(0.008, decay, 1, -6), doneAction: 2);
+  var mod = SinOsc.ar(hz * ratio) * hz * EnvGen.ar(Env.perc(0.005, 0.1, 1.1, -6));
   var sig = (SinOsc.ar(hz + mod) + SinOsc.ar(hz * 1.003, 0, 0.5)) * env;
-  var air = BPF.ar(PinkNoise.ar, 6500, 0.6) * EnvGen.ar(Env.perc(0.001, 0.07)) * 1.4;
-  var st = Pan2.ar((sig + air) * amp, pan);
+  var pluck = BPF.ar(PinkNoise.ar, 3200, 0.8) * EnvGen.ar(Env.perc(0.004, 0.025)) * 0.4;
+  var st = Pan2.ar(LPF.ar(sig + pluck, 5200) * amp, pan);
   Out.ar(mix, st * dry);
-  Out.ar(send, st);
+  Out.ar(send, st * wet);
 });
 
 // The arpeggio: a soft kalimba-like pluck
