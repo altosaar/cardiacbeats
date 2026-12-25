@@ -109,13 +109,13 @@ export class Pipeline {
     this.marks.taps.push(t);
   }
 
-  // A pinch at t: a tap that also calibrates. Returns true when it set the
-  // kicks' offset
+  // A pinch at t: a tap that also calibrates. Returns the calibration's
+  // {n, of, set}
   pinch(t) {
     this.tap(t, 'p');
-    const set = this.calibration.pinch(t);
-    if (set) this.log?.push({k: 'o', now: t, ms: this.calibration.offset});
-    return set;
+    const run = this.calibration.pinch(t);
+    if (run.set) this.log?.push({k: 'o', now: t, ms: this.calibration.offset});
+    return run;
   }
 
   resetTaps() {

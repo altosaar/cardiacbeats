@@ -70,6 +70,13 @@ test('gestures: eyebrows against your own resting face, not moved by blinks', ()
     run(0.2, {up: rest.up, down: rest.down + 0.5}, true);
     assert.ok(Math.abs(g.value.brow) < 0.05, 'a blink');
     assert.ok(run(1, {up: rest.up, down: rest.down + 0.5}) < -0.8, 'frown');
+    assert.ok(Math.abs(run(4, rest)) < 0.05, 'back to rest again');
+    // Eyes kept closed: the lids move the scores, the brows are still read
+    const lids = {up: rest.up + 0.1, down: rest.down + 0.3};
+    assert.ok(Math.abs(run(2, lids, true)) < 0.05, 'eyes closed, brows at rest');
+    assert.ok(run(1, {up: lids.up + 0.45, down: lids.down}, true) > 0.9, 'raised with the eyes closed');
+    assert.ok(Math.abs(run(4, lids, true)) < 0.05, 'and back');
+    assert.ok(Math.abs(run(1, rest)) < 0.05, 'eyes open again');
     run(3, null);
     assert.ok(Math.abs(g.value.brow) < 0.05, 'no face');
   }

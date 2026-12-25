@@ -31,6 +31,7 @@ const MOTION_FULL = 9;           // mean grey-level change per frame pair above 
 const BROW_BASE_S = 20, BROW_HELD_S = 90;
 const BROW_UP = [0.1, 0.4], BROW_DOWN = [0.18, 0.45];   // above rest: where it starts and is full
 const FLASH_AT = 0.5, FLASH_REARM = 0.2;
+const BLINK_HOLD_S = 0.4;        // the brows are held this long into a closure: a blink
 
 export const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
 export const ramp = (v, from, to) => clamp((v - from) / (to - from));
@@ -66,6 +67,9 @@ export class Gestures {
     this.floor = null;           // the picture's change when nothing moves
     this.t = null;
     this.brows = null;           // resting {up, down, s: seconds seen}
+    this.closedS = 0;            // how long the eyes have been closed
+    this.open = null;            // the last scores with the eyes open
+    this.lids = null;            // what closed lids add to the scores
     this.armed = true;
     this.flashes = 0;            // times the eyebrows went up
   }
@@ -78,11 +82,18 @@ export class Gestures {
     this.target.lean = clamp((height / this.base - 1) / LEAN_FULL, -1, 1);
   }
 
-  // The face worker's brow scores {up, down}, or null. Not while the eyes
-  // are closing or closed: a blink drags the brow scores along
-  brow(scores, blinking, dtS = 1 / 30) {
-    if (!scores) { this.target.brow = 0; return; }
-    if (blinking) return;
+  // The face worker's brow scores {up, down}, or null, and whether an eye
+  // is closing or closed. Closing lids drag the brow scores along: through
+  // a blink (BLINK_HOLD_S) the brows are held. Eyes that stay closed are
+  // followed again, less what the lids added: the scores' step from the
+  // last open frame to the end of the hold
+  brow(scores, closed, dtS = 1 / 30) {
+    if (!scores) { this.target.brow = 0; this.closedS = 0; return; }
+    this.closedS = closed ? this.closedS + dtS : 0;
+    if (!closed) [this.open, this.lids] = [scores, null];
+    else if (this.closedS < BLINK_HOLD_S) return;
+    else this.lids ??= this.open ? {up: scores.up - this.open.up, down: scores.down - this.open.down} : {up: 0, down: 0};
+    if (this.lids) scores = {up: scores.up - this.lids.up, down: scores.down - this.lids.down};
     const r = this.brows ??= {...scores, s: 0};
     r.s += dtS;
     const v = ramp(scores.up - r.up, ...BROW_UP) - ramp(scores.down - r.down, ...BROW_DOWN);

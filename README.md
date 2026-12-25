@@ -13,12 +13,19 @@ without POS since 2026-12-22; see [Model](#model).
 node test/serve.mjs            # then http://localhost:8080/
 ```
 
-Press START (camera and sound in one click). The pad comes in as soon as
+Press START (camera and sound in one click). The pose and hand models load before START is
+pressed, behind the face's. The pad comes in as soon as
 the sound engine runs; the bells, the mouth and the gestures join as their
 models are ready; the kick starts on the first 10 s window that passes the
 gate (until then a line in the camera's corner counts down to that window),
 and then never stops: without data the beat filter coasts on its last
 rate (BEAT FILTER: COASTING) while its uncertainty grows.
+
+It plays on in a background tab: there the camera's frames and the kicks
+are clocked by a worker's timer, which browsers do not slow as they do the
+page's own (frames are then stamped on arrival, less the camera's delay
+last measured in sight). A phone that takes the camera from a hidden page
+stops the pulse; the beat filter then coasts.
 
 The page shows two pictures: the camera with the face box, and the
 [pulse map](#pulse-map). The question mark opens everything else over
@@ -28,7 +35,9 @@ Edge. Deployed at <https://cardiacbeats.pages.dev/> (Cloudflare Pages):
 `npm run deploy` uploads the committed files of `HEAD` (`git archive`), and
 `_headers` sets the cross-origin isolation headers that the local server
 also sets (ONNX Runtime needs them for threads). It needs
-`npx wrangler login` once.
+`npx wrangler login` once. With `git config core.hooksPath .githooks`
+(once per clone), every push of `main` runs the Node tests and then deploys
+(`.githooks/pre-push`).
 
 It started as a copy of [heartbeat-js](https://github.com/prouast/heartbeat-js)
 by Philipp Rouast; see [Previous architecture](#previous-architecture) for
@@ -56,10 +65,13 @@ it.
 
 A pinch takes that offset out, with no keyboard: with two fingers of one
 hand on your neck, pinch thumb and index of the other on each pulse you
-feel. Each pinch is a tap (a square marks it on the video). From the 8th
+feel. Each pinch is a tap: a square marks it on the video, and the
+camera's corner counts it at once (PINCH 3 OF 8). From the 8th
 pinch of a run on (pinches under 2 s apart), each sets the kicks' offset
 from the beat to the median of the run's last 16, if they agree (robust sd
-within 80 ms; the square is then filled); scattered pinches change nothing.
+within 80 ms; the square is then filled, the corner says the kick is on
+your pulse, and three notes climb); scattered pinches change nothing, and
+the corner says they are too uneven.
 The offset (at most ± 300 ms) is kept in `localStorage`; CLEAR THE PINCH CHANGE
 clears it. A pinch is the gap between the two tips closing below 0.35 palm
 sizes after being above 0.55, timed between frames on the line through the
@@ -235,6 +247,11 @@ it most); red is only the colour it is drawn in. A moving head changes
 every cell far more than the pulse does, so the map means something on a
 still face only.
 
+Against flicker, each cell's weight is averaged with its neighbours
+(3×3), weights under a quarter of the face's average draw nothing, and the
+tint rises in 60 ms and falls in 200 ms, like a peak meter: a beat shows
+within two frames and fades over the rest of it.
+
 The crop for the map comes from the face box held steady by a One Euro
 filter (0.4 Hz at rest, faster with speed), so the picture does not jump
 and each cell stays on the same skin; the box on the video is that one.
@@ -274,8 +291,10 @@ from the frames; unclear cases are left out:
 Real winks are tested on synthetic traces only: nobody winks in PURE.
 
 Eyebrows are measured against your own resting face, learned in the first
-seconds (the scores rest anywhere from 0 to 0.8, by person), and held while
-the eyes are closed, since a blink drags them along.
+seconds (the scores rest anywhere from 0 to 0.8, by person). A blink drags
+the scores along, so they are held for the first 0.4 s of a closure. Eyes
+that stay closed are followed again, less the step the lids put into the
+scores, so the eyebrows work with the eyes shut.
 
 ### Mouth
 
@@ -288,7 +307,8 @@ landmarks. From 0.03 to 0.6 it opens the pad's filter, every frame.
 SuperSonic 0.107.1 (SuperCollider's scsynth in an AudioWorklet) plays the
 SynthDefs of `synth/cardiacbeats.scd`. The kick is always exactly the beat
 filter's, plus the pinch sync's constant offset: nothing quantizes it. All
-else hangs from it. Before the first kick the pad holds its opening chord.
+else hangs from it. Before the first kick the pad holds its opening chord;
+three notes climb the chord into the first kick.
 
 | You | The sound |
 | --- | --- |

@@ -50,7 +50,17 @@ test('pulse map: skin that pulses carries the weight, and reddens at each beat',
   };
   assert.ok(Math.abs(mean(true) - 2) < 0.2, `skin weight ${mean(true)}`);
   assert.ok(Math.abs(mean(false)) < 0.2, `other weight ${mean(false)}`);
-  assert.ok(n > 20 && atCrest > 5 * atTrough, `tint with blood ${atCrest}, without ${atTrough}`);
+  // The tint falls slowly (0.2 s), so some is left at the trough
+  assert.ok(n > 20 && atCrest > 3 * atTrough, `tint with blood ${atCrest}, without ${atTrough}`);
+  // Frame to frame the tint moves smoothly: no cell jumps by more than a third
+  const again = new PulseMap(SIZE);
+  let jump = 0, before = new Float32Array(SIZE * SIZE);
+  for (const {t, crop} of crops(10, {noise: 0.004, seed: 2})) {
+    const tint = again.push(t, crop);
+    if (t > 6000) for (let c = 0; c < tint.length; c++) jump = Math.max(jump, Math.abs(tint[c] - before[c]));
+    before = Float32Array.from(tint);
+  }
+  assert.ok(jump < 0.34, `largest jump ${jump}`);
 });
 
 test('pulse map: starts over after a gap; the picture is grey where the tint is 0', () => {
@@ -89,18 +99,18 @@ test('calibration: 8 pinches that agree set the offset; scattered ones do not', 
   const beats = cal => { for (let k = 0; k < 40; k++) cal.beat(1000 + k * 800); };
   const cal = new Calibration();
   beats(cal);
-  const randn = rng(3), sets = [];
-  for (let k = 0; k < 12; k++) sets.push(cal.pinch(1000 + k * 800 - 120 + 15 * randn()));
-  assert.deepEqual(sets.slice(0, 7), Array(7).fill(false));
-  assert.ok(sets.slice(7).every(Boolean));
+  const randn = rng(3), runs = [];
+  for (let k = 0; k < 12; k++) runs.push(cal.pinch(1000 + k * 800 - 120 + 15 * randn()));
+  assert.deepEqual(runs.map(r => r.n), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
+  assert.deepEqual(runs.map(r => r.set), [...Array(7).fill(false), ...Array(5).fill(true)]);
   assert.ok(Math.abs(cal.offset + 120) < 15, `${cal.offset}`);
   // A pause starts the run over
-  assert.equal(cal.pinch(1000 + 20 * 800), false);
-  assert.equal(cal.run.length, 1);
+  assert.deepEqual(cal.pinch(1000 + 20 * 800), {n: 1, of: 8, set: false});
   const noisy = new Calibration(50);
   beats(noisy);
-  for (let k = 0; k < 16; k++) assert.equal(noisy.pinch(1000 + k * 800 + 200 * randn()), false);
+  for (let k = 0; k < 16; k++) assert.equal(noisy.pinch(1000 + k * 800 + 200 * randn()).set, false);
   assert.equal(noisy.offset, 50);
+  assert.equal(new Calibration().pinch(5000).n, 0, 'no kick yet');
   assert.equal(new Calibration('1e9').offset, MAX_OFFSET_MS);
   assert.equal(new Calibration('x').offset, 0);
 });

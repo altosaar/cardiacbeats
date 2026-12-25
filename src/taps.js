@@ -74,7 +74,8 @@ export class Calibration {
   constructor(offset = 0) {
     this.offset = Math.min(MAX_OFFSET_MS, Math.max(-MAX_OFFSET_MS, Number(offset) || 0));
     this.beats = [];             // the filter's beat times, before the offset
-    this.run = [];               // pinch − beat
+    this.run = [];               // pinch − beat, the last RUN_MAX of this run
+    this.n = 0;                  // pinches in this run
     this.last = -Infinity;
   }
 
@@ -83,19 +84,23 @@ export class Calibration {
     if (this.beats.length > 64) this.beats.shift();
   }
 
-  // A pinch at t. Returns true when it set the offset
+  // A pinch at t. Returns {n, of, set}: the pinches in this run, how many
+  // it takes, and whether this one set the offset (from `of` pinches on,
+  // not set means they are too uneven). Without a kick near it, a pinch
+  // counts for nothing: n is 0
   pinch(t) {
-    if (t - this.last > RUN_GAP_MS) this.run = [];
+    if (t - this.last > RUN_GAP_MS) [this.run, this.n] = [[], 0];
     this.last = t;
     const b = this.beats, i = b.reduce((best, u, j) => Math.abs(u - t) < Math.abs(b[best] - t) ? j : best, 0);
     const gap = b[i + 1] - b[i] || b[i] - b[i - 1];
-    if (!(Math.abs(t - b[i]) <= gap / 2)) return false;
+    if (!(Math.abs(t - b[i]) <= gap / 2)) return {n: 0, of: RUN_MIN, set: false};
     this.run.push(t - b[i]);
     if (this.run.length > RUN_MAX) this.run.shift();
-    if (this.run.length < RUN_MIN) return false;
+    const out = {n: ++this.n, of: RUN_MIN, set: false};
+    if (this.run.length < RUN_MIN) return out;
     const m = median(this.run);
-    if (1.4826 * median(this.run.map(d => Math.abs(d - m))) > MAX_SD_MS) return false;
+    if (1.4826 * median(this.run.map(d => Math.abs(d - m))) > MAX_SD_MS) return out;
     this.offset = Math.min(MAX_OFFSET_MS, Math.max(-MAX_OFFSET_MS, m));
-    return true;
+    return {...out, set: true};
   }
 }

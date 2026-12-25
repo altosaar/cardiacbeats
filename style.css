@@ -59,6 +59,16 @@ body {
   filter: grayscale(1);
 }
 
+/* The pictures come up out of the dark once the camera runs */
+#video, #map {
+  opacity: 0;
+  transition: opacity 1.5s;
+}
+
+.live #video, .live #map {
+  opacity: 1;
+}
+
 #map {
   width: 100%;
   aspect-ratio: 1;

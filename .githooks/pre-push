@@ -1,0 +1,11 @@
+#!/bin/sh
+# Every push of main deploys HEAD to cardiacbeats.pages.dev (npm run deploy,
+# with this machine's wrangler login), after the Node tests: a push that
+# fails them is neither pushed nor deployed. A failed deploy does not hold
+# the push back. Enable once per clone: git config core.hooksPath .githooks
+while read -r _ sha ref _; do
+  [ "$ref" = refs/heads/main ] || continue
+  [ "$sha" = "$(git rev-parse HEAD)" ] || { echo "pre-push: main is not HEAD; not deployed" >&2; continue; }
+  npm test >/dev/null 2>&1 || { echo "pre-push: the tests fail (npm test); not pushed, not deployed" >&2; exit 1; }
+  npm run deploy || echo "pre-push: the deploy failed; pushing anyway" >&2
+done

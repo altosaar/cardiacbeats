@@ -1,4 +1,5 @@
 # Left out of `git archive`, and so of the deployed site (npm run deploy)
 .github export-ignore
+.githooks export-ignore
 tools export-ignore
 test/fixtures/golden_merppg.json export-ignore

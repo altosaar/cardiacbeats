@@ -19,6 +19,7 @@ const SETTLE_BEATS = 10;
 const TENSION_S = 12, STILL_MS = 2500;
 const RELEASE_FROM = 0.38;       // tension that is worth letting go of
 const BLOOM_S = 12;              // how long the hall stays open after
+const LEAD_MS = 120;             // between the three notes that lead into the first kick
 
 export class Conductor {
   constructor({random = Math.random, harmony} = {}) {
@@ -51,7 +52,7 @@ export class Conductor {
 
   // One kick at tPlay (ms) at the filter's bpm; sure 0..1
   beat({tPlay, bpm}, sure, g = REST) {
-    const period = 60000 / bpm, dt = this.tLast === null ? period / 1000 : (tPlay - this.tLast) / 1000;
+    const period = 60000 / bpm, first = this.tLast === null, dt = first ? period / 1000 : (tPlay - this.tLast) / 1000;
     // Beat-to-beat change against the period, as gentle detuning
     if (this.tLast !== null) this.jitter += 0.2 * (clamp(Math.abs(dt * 1000 - period) / 60) - this.jitter);
     this.tLast = tPlay;
@@ -93,6 +94,12 @@ export class Conductor {
       }
     }
     events.push(...this.arpeggio(tPlay, period, g));
+    // The first kick is led in: three notes climb the chord to it (those
+    // already past when it is committed are left out by sound.js)
+    if (first) {
+      this.harmony.tones(67, 91).slice(0, 3).forEach((midi, i) => events.push({kind: 'pluck', t: tPlay - (3 - i) * LEAD_MS, midi,
+        amp: 0.1 + 0.02 * i, pan: 0.3 * (i - 1), tone: 0.5, decay: 0.9}));
+    }
     return events;
   }
 

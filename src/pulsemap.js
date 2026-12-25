@@ -13,10 +13,19 @@
 // The face's pulse P is the mean of p over the cells. A cell's weight is
 // its regression on P over the last seconds, cov(p, P) / var(P): 1 on
 // average, more where the skin pulses most, 0 where nothing does (eyes,
-// hair, background). The tint is the weight times the pulse's level now,
-// so the skin that carries the pulse reddens on each beat. POS's signal
-// falls as blood fills the skin (blood absorbs green most), so the level
-// is highest at P's troughs.
+// hair, background). The tint goes towards the weight times the pulse's
+// level now, so the skin that carries the pulse reddens on each beat. POS's
+// signal falls as blood fills the skin (blood absorbs green most), so the
+// level is highest at P's troughs.
+//
+// Against flicker, three things a mixing desk would do to a meter:
+//   - space: each weight is averaged with its neighbours (3×3), since skin
+//     pulses in patches and a cell's noise is its own;
+//   - a soft floor: weights under WEIGHT_FLOOR draw nothing, and the tint
+//     rises smoothly from there (smoothstep), so faint noise stays grey;
+//   - time: the tint rises quickly (RISE_S) and falls slowly (FALL_S),
+//     like a peak meter, so a beat shows within two frames and fades out
+//     over the rest of it.
 //
 // A moving head changes every cell far more than the pulse does: the map
 // means something on a still face only. Pure module.
@@ -29,11 +38,14 @@ import {MODEL_SIZE} from './roi.js';
 const MEAN_S = 1.6;              // POS's window
 const FAST_S = 0.05, SLOW_S = 0.25;
 const MAP_S = 3;                 // the weights' memory
+const WEIGHT_FLOOR = 0.25;       // weights under this draw nothing
 const FULL_WEIGHT = 2;           // a cell pulsing this many times the face's average is fully red
+const RISE_S = 0.06, FALL_S = 0.2;
 const DT_MAX_S = 0.1;
 
 export class PulseMap {
   constructor(size = MODEL_SIZE) {
+    this.size = size;
     this.n = size * size;
     this.mean = new Float32Array(3 * this.n);
     // Per cell: the fast and slow running means of s1 and of s2
@@ -42,6 +54,7 @@ export class PulseMap {
     this.p2 = new Float32Array(this.n);
     this.cov = new Float32Array(this.n);
     this.weights = new Float32Array(this.n);
+    this.rows = new Float32Array(this.n);     // the weights averaged along each row
     this.tint = new Float32Array(this.n);
     this.reset();
   }
@@ -59,7 +72,7 @@ export class PulseMap {
   // One frame: capture time t (ms) and its crop (size·size·3 RGB in
   // [0, 1], HWC). Returns the tint per cell, 0..1 (the same array each time)
   push(t, crop) {
-    const {n, mean, filters, p1, p2, cov, weights, tint} = this;
+    const {size, n, mean, filters, p1, p2, cov, weights, rows, tint} = this;
     if (this.tPrev === null || t - this.tPrev > MAX_GAP_MS) {
       this.reset();
       mean.set(crop);
@@ -69,7 +82,7 @@ export class PulseMap {
     const dt = Math.min(DT_MAX_S, (t - this.tPrev) / 1000);
     this.tPrev = t;
     const k = tau => 1 - Math.exp(-dt / tau);
-    const kMean = k(MEAN_S), kFast = k(FAST_S), kSlow = k(SLOW_S), kMap = k(MAP_S);
+    const kMean = k(MEAN_S), kFast = k(FAST_S), kSlow = k(SLOW_S), kMap = k(MAP_S), kRise = k(RISE_S), kFall = k(FALL_S);
     let S1 = 0, S2 = 0;
     for (let c = 0; c < n; c++) {
       const i = 3 * c, f = 4 * c;
@@ -95,7 +108,16 @@ export class PulseMap {
     for (let c = 0; c < n; c++) {
       cov[c] += kMap * ((p1[c] + alpha * p2[c]) * P - cov[c]);
       weights[c] = this.power > 0 ? cov[c] / this.power : 0;
-      tint[c] = Math.min(1, Math.max(0, weights[c] / FULL_WEIGHT)) * this.level;
+    }
+    // 3×3 mean of the weights, a row pass then a column pass (edges
+    // average what there is), then the tint
+    const mean3 = (a, c, step, at) => at === 0 ? (a[c] + a[c + step]) / 2 : at === size - 1 ? (a[c - step] + a[c]) / 2
+      : (a[c - step] + a[c] + a[c + step]) / 3;
+    for (let c = 0; c < n; c++) rows[c] = mean3(weights, c, 1, c % size);
+    for (let c = 0; c < n; c++) {
+      const u = Math.min(1, Math.max(0, (mean3(rows, c, size, c / size | 0) - WEIGHT_FLOOR) / (FULL_WEIGHT - WEIGHT_FLOOR)));
+      const target = u * u * (3 - 2 * u) * this.level;
+      tint[c] += (target > tint[c] ? kRise : kFall) * (target - tint[c]);
     }
     return tint;
   }

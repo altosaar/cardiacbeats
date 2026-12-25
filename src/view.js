@@ -46,7 +46,10 @@ export class View {
       help.setAttribute('aria-expanded', open);
     };
     help.addEventListener('click', () => show(info.hidden));
-    document.addEventListener('keydown', e => { if (e.key === 'Escape') show(false); });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape') show(false);
+      if (e.key === '?') show(info.hidden);
+    });
     this.info = info;
   }
 

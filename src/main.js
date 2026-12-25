@@ -22,7 +22,7 @@
 //
 // SPDX-License-Identifier: GPL-3.0-only
 
-import {frameClock} from './capture.js';
+import {frameClock, hiddenTicks} from './capture.js';
 import {LENGTH} from './window.js';
 import {FS} from './signal.js';
 import {GATE} from './fusion.js';
@@ -38,6 +38,7 @@ import {View} from './view.js';
 const MOUTH_FROM = 0.03, MOUTH_TO = 0.6;
 const POSE_EVERY_MS = 80;        // at least, and twice what a pose takes
 const HAND_IDLE_MS = 200;        // between looks for a hand while none is in sight
+const PINCH_NOTE_MS = 2500;      // a pinch's count stays in the corner this long
 const OFFSET_KEY = 'cardiacbeats.offset';
 const TIMBRE_MS = 100;
 const SETTLE_MS = 1500;           // auto-exposure settles before it is locked
@@ -75,8 +76,9 @@ const ready = name => worker => new Promise((ok, fail) => worker.addEventListene
   if (data.type === 'error') { view.log(`${name}: ${data.message}`); fail(new Error(data.message)); }
 }));
 // Each model's sounds join as it is ready; a failure is in the log
-let faceReady = false, audio = null;
-ready('face landmarker')(faceWorker).then(() => { faceReady = true; }, () => {});
+// The pose and hand models load behind the face's, before START is pressed
+let faceReady = false, audio = null, pinchNote = {until: -Infinity, text: ''};
+ready('face landmarker')(faceWorker).then(() => { faceReady = true; }, () => {}).then(startPose);
 ready('me-rppg')(modelWorker).catch(() => {});
 faceWorker.postMessage({type: 'init', port: crops.port1}, [crops.port1]);
 if (!crossOriginIsolated) view.log('not cross-origin isolated: coarse timers');
@@ -136,11 +138,17 @@ function startHands() {
     handSeen = data.seen;
     perf.handMs = data.ms;
     for (const p of data.pinches) {
-      const set = pipe.pinch(p.t);
+      const {n, of, set} = pipe.pinch(p.t), now = performance.now();
       view.pinch(p, set);
+      // At once, in the camera's corner: the count, then what it did
+      pinchNote = {until: now + PINCH_NOTE_MS, text: !n ? 'PINCH: WAIT FOR THE KICK' : n < of ? `PINCH ${n} OF ${of}`
+        : set ? `PINCH ${n}: THE KICK IS ON YOUR PULSE (${signed(calibration.offset)} MS)` : `PINCH ${n}: TOO UNEVEN, KEEP TO YOUR PULSE`};
+      view.wait(pinchNote.text);
       if (!set) continue;
       stored.set(calibration.offset.toFixed(1));
       view.log(`pinch sync: kicks ${signed(calibration.offset)} ms from the beat`);
+      // The first time a run takes hold, three notes say so
+      if (n === of) sound?.play(conductor.flash(now + 20));
     }
   });
   handWorker.postMessage({type: 'init'});
@@ -150,8 +158,10 @@ faceWorker.addEventListener('message', ({data}) => {
   if (data.type !== 'sample') return;
   faceBusy = false;
   perf.faceMs = data.ms;
-  view.face(data);
-  if (data.map) view.map(data.map);
+  if (!document.hidden) {
+    view.face(data);
+    if (data.map) view.map(data.map);
+  }
   gestures.face(data.box ? data.box.h / data.box.frameH : null);
   // Blinks: a bell as soon as an eye starts to close
   for (const e of blinks.push(data.t, data.eyes ?? null)) {
@@ -180,9 +190,10 @@ modelWorker.addEventListener('message', ({data}) => {
 
 // ---- per display frame: ticks, kicks, drawing ------------------------------
 
-function loop() {
-  requestAnimationFrame(loop);
-  const now = performance.now();
+// The music's step: kicks and what hangs from them, gestures, timbre. Per
+// display frame in sight; out of sight on the worker's ticks (capture.js),
+// so the page plays on in a background tab
+function play(now) {
   const flashes = gestures.flashes, g = gestures.step(now);
   if (gestures.flashes > flashes) sound?.play(conductor.flash(now + 20));
   for (const tick of pipe.advance(now)) {
@@ -195,10 +206,17 @@ function loop() {
     lastTimbre = now;
     sound.timbre(conductor.timbre(g));
   }
+}
+
+function loop() {
+  requestAnimationFrame(loop);
+  if (document.hidden) return;
+  const now = performance.now();
+  play(now);
   const readout = now - lastReadout >= READOUT_MS;
   if (readout) {
     lastReadout = now;
-    view.wait(waiting());
+    view.wait(now < pinchNote.until ? pinchNote.text : waiting());
   }
   // Behind the question mark
   if (!view.infoOpen) return;
@@ -297,8 +315,8 @@ async function start() {
   }
   started = true;
   view.startButton.hidden = true;
+  document.body.classList.add('live');
   frameClock(view.video, onFrame);
-  startPose();
   view.tapButton.disabled = view.resetTapsButton.disabled = view.saveButton.disabled = false;
   await new Promise(ok => setTimeout(ok, SETTLE_MS));
   exposure = await lockExposure(track);
@@ -342,8 +360,9 @@ for (const type of ['keydown', 'keypress', 'keyup']) {
   }, {capture: true, passive: false});
 }
 
-// The display loop, and so the kicks, stop in a hidden tab: so does the rest
-document.addEventListener('visibilitychange', () => sound?.on(!document.hidden));
+// A browser may suspend the sound of a hidden tab: back in sight, it resumes
+document.addEventListener('visibilitychange', () => { if (!document.hidden) sound?.on(true); });
+hiddenTicks(play);
 
 window.cardiacbeats = {pipe, filter, fusion, taps, calibration, win, perf, marks, blinks, mouth, gestures, conductor,
   get sound() { return sound; }};   // for the console and tests
