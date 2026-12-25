@@ -35,7 +35,7 @@ chevrons rise from raised brows and sink from a frown, the hands twinkle
 (near the head) or send up arrows (raised), angles move out from a hand
 whose fingers spread, the
 picture's corners close in as you lean in, dust drifts when you move and
-motes rise when you are still again, and each pinch pops with its count. The question mark opens everything else over
+motes rise when you are still again, and each pinch pops. The question mark opens everything else over
 them: what each movement does to the sound, the buttons, the timeline, the
 readout, the log and the link to the source. Desktop Chrome or
 Edge. Deployed at <https://cardiacbeats.jaan.io/> (also
@@ -61,7 +61,7 @@ the version this replaced and how to restore it.
 
 Sit still facing the camera in even light, two fingers on your carotid.
 Once STATUS reads GOOD (behind the question mark), press space (or the TAP
-button) on every pulse you feel. The TAPS row shows tap − kick as mean ± sd in ms over the last 30
+button) on every pulse you feel (a pinch is a tap too). The TAPS row shows tap − kick as mean ± sd in ms over the last 30
 taps (positive means you felt the pulse after the kick), and the BPM of
 your taps as a reference. Taps only measure; they do not move the kicks, so a
 bias stays visible. Speed your heart up (stand, then sit) and watch the
@@ -75,20 +75,18 @@ expected; the TAPS row measures it. Without a capture time from the browser
 (CAMERA: FRAME TIMES reads RECEIVE or CALLBACK) the camera's delay adds to
 it.
 
-### Pinch sync
+### Pinches
 
-A pinch takes that offset out, with no keyboard: with two fingers of one
-hand on your neck, pinch thumb and index of the other on each pulse you
-feel. Each pinch is a tap: it pops on the video with its count, a crash
-cymbal rings (slow to die away, on the side the hand is on), and the
-camera's corner counts it too (PINCH 3 OF 8). From the 8th
-pinch of a run on (pinches under 2 s apart), each sets the kicks' offset
-from the beat to the median of the run's last 16, if they agree (robust sd
-within 80 ms; the pop is then a larger burst, the corner says the kick is on
-your pulse, and three notes climb); scattered pinches change nothing, and
-the corner says they are too uneven.
-The offset (at most ± 300 ms) is kept in `localStorage`; CLEAR THE PINCH CHANGE
-clears it. A pinch is found by the shape of the gap between the two tips
+A pinch of thumb and index finger is a finger cymbal: a crash rings (slow
+to die away, on the side the hand is on) and a pop bursts on the video
+where the hand is. Each pinch is also a tap, as the space bar is: it is
+scored in the TAPS row and moves nothing. (Pinches used to move the kicks
+onto the pulse you feel, after 8 in a row. That is gone: on a laptop the
+kicks were already close, a pinch is timed no better than the offset it
+would correct, and someone playing the cymbal in time with the music would
+have moved the kicks without meaning to.)
+
+A pinch is found by the shape of the gap between the two tips
 over time, measured in 3-D (the hand model's world landmarks) in palm
 sizes: it falls by at least 0.1 within 0.45 s, to under 0.42, and stops
 falling; the next pinch needs it to rise by 0.07 first. In simulation every
@@ -97,17 +95,15 @@ pinch counts once at 2 to 6 a second, the tips opening to 0.35 or more
 at 0.3 gives a false one every few seconds, which the index-finger rule
 below is there for). So small pinches
 count, however far the hand opens between them, and however it is turned.
-The pinch is timed halfway between the last two falling frames (within
+The tap is timed halfway between the last two falling frames (within
 17 ms); the crash and the pop do not wait for that, and go as soon as the
 gap is under 0.42 after its fall, a frame or more sooner. Only the index
 finger counts: the thumb's tip must be nearer the index tip than any other
 fingertip by 0.1 palm sizes, which a thumb on the middle finger, a fist and
-the hand on the neck are not. Hands are followed from frame to frame by where they are, and
+a hand on the neck are not. Hands are followed from frame to frame by where they are, and
 watched on every frame until 0.6 s after one was last seen (while it is, the
-face worker misses about 2 % of its frames, which are interpolated). It is on the
-camera's clock, as the face is, so the camera's delay cancels. The offset
-removes a constant; it does not make noisy beats less noisy (TAPS: ± ms).
-The levels are untested on real hands so far: the PINCH SYNC row shows the
+face worker misses about 2 % of its frames, which are interpolated).
+The levels are untested on real hands so far: the PINCH row shows the
 gap as it is read (THUMB TO INDEX), to set them by.
 
 Light from the front, even across the face, matters most.
@@ -148,8 +144,8 @@ camera frame, every one (every other where a pose takes over 17 ms)
   └─ pose-worker: MediaPipe pose landmarker (lite), picture motion ─►
        gestures.js ─► conductor.js
 camera frame, every one while a hand is in sight (else every other)
-  └─ hand-worker: MediaPipe hand landmarker ─► pinch.js ─► a tap, and
-       the kicks' offset (taps.js)
+  └─ hand-worker: MediaPipe hand landmarker ─► pinch.js ─► a crash
+       cymbal, a pop, and a tap (taps.js)
 ```
 
 The video is read once per frame; the pose and hand workers get clones of
@@ -172,7 +168,7 @@ that picture (handing a frame to the workers takes 0.6 ms).
 | `src/beats.js` | Gate, and each window's beats into the filter, each with its sd (pure) |
 | `src/beatfilter.js` | Kalman filter over beat numbers for late and out-of-order beats, and the kick clock (pure) |
 | `src/blinks.js` | Blink and wink detection from each eye's openness (pure) |
-| `src/taps.js` | Tap scoring, and the kicks' offset from runs of pinches (pure) |
+| `src/taps.js` | Tap scoring: each tap against the nearest kick (pure) |
 | `src/hand-worker.js` | Hands per frame: their pinches, and how far the fingers are spread |
 | `src/pinch.js` | A pinch from the gap between thumb and index tips, timed between frames; fingers apart (pure) |
 | `icons.mjs` | The icon and the picture of a shared link (`favicon.svg`, `favicon.png`, `apple-touch-icon.png`, `og.png`): a pixel-art heart, its shadow red, with the sprites' glint. `npm run icons` |
@@ -182,7 +178,7 @@ that picture (handing a frame to the workers takes 0.6 ms).
 | `src/conductor.js` | What the music does on each beat; tension and release (pure) |
 | `src/sound.js` | SuperCollider's engine (SuperSonic): events stamped with the time they should be heard |
 | `src/view.js` | Drawing |
-| `src/sprites.js` | The pixel art over the camera: tears, the mouth, chevrons, sparks, pops with their count |
+| `src/sprites.js` | The pixel art over the camera: tears, the mouth, chevrons, sparks, pops |
 | `synth/` | `cardiacbeats.scd`, the SynthDefs, and `defs/`, compiled by `npm run synths` (needs SuperCollider 3.14; not needed to run the page) |
 | `models/merppg/` | ME-rPPG: `model.onnx`, its initial state (`state.bin`, `state-layout.json`) and `LICENSE` |
 | `tools/` | `import-merppg.mjs` (models/merppg/ from an ME-rPPG checkout), `golden-merppg.py` (test vectors); not deployed |
@@ -286,7 +282,7 @@ from the face worker to the model worker by a port, without waiting for the
 page's drawing, and the area resize uses flat typed arrays (1.45 → 0.37 ms
 for a 300×380 box in Node, same arithmetic, same output). Kicks are
 predicted 400 ms ahead, so none of this moves them: a constant offset is
-physiology and the camera's timestamps ([Pinch sync](#pinch-sync)), and
+physiology and the camera's timestamps ([The carotid test](#the-carotid-test)), and
 scatter is signal quality.
 
 ### Blinks and eyebrows
@@ -333,7 +329,7 @@ landmarks. From 0.03 to 0.6 it opens the pad's filter, every frame.
 
 SuperSonic 0.107.1 (SuperCollider's scsynth in an AudioWorklet) plays the
 SynthDefs of `synth/cardiacbeats.scd`. The kick is always exactly the beat
-filter's, plus the pinch sync's constant offset: nothing quantizes it. All
+filter's: nothing quantizes it. All
 else hangs from it. Before the first kick the pad holds its opening chord;
 three notes climb the chord into the first kick.
 

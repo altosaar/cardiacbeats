@@ -3,8 +3,8 @@
 // landmarks) in palm sizes, so they hold at any distance from the camera
 // and however the hand is turned.
 //
-// A pinch, thumb tip to index tip, timed between camera frames: the tap of
-// a hand that cannot reach the keyboard (the other is on the carotid). It
+// A pinch, thumb tip to index tip, timed between camera frames: a finger
+// cymbal, and a tap (taps.js). It
 // is found by the shape of the gap over time, not by fixed levels, since
 // hands differ in how far they open and how close two tips can read: the
 // gap falls by at least DROP from its highest of the last FALL_MS (a pinch
@@ -13,8 +13,8 @@
 // last falling frame and the one before it, so the pinch is timed halfway
 // (within half a frame, 17 ms, and unbiased). That is known a frame or two
 // after the gap first got under CLOSED: the detector says so then already
-// (touch), for what answers a pinch at once; its time, for the kicks'
-// offset, follows. The next pinch needs the gap
+// (touch), for what answers a pinch at once; its time, for the tap,
+// follows. The next pinch needs the gap
 // to rise by RISE first. It is the thumb and the index finger only: the
 // thumb's tip must be nearer the index tip than any other fingertip by
 // APART on the frame the tips meet, which a thumb on the middle finger, a fist, and the hand on the

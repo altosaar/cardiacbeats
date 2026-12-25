@@ -33,7 +33,6 @@ export class View {
     this.resetTapsButton = $('reset-taps');
     this.saveButton = $('save');
     this.readoutEl = $('readout');
-    this.resetSyncButton = $('reset-sync');
     this.mapCtx = $('map').getContext('2d');
     this.overlay = $('overlay');
     this.strip = $('strip');
@@ -135,11 +134,10 @@ export class View {
     else if (kind === 'still') for (let i = 0; i < 12; i++) add('mote', {x: GRID.w * (i + Math.random()) / 12, y: GRID.h - 4 - 20 * Math.random()});
   }
 
-  // A pinch at {x, y} (normalized): a pop with its count n, larger when it
-  // set the kicks' offset
-  pinch(point, n, set, now) {
+  // A pinch at {x, y} (normalized): a pop
+  pinch(point, now) {
     const p = this.cell(point);
-    this.sprites.add(set ? 'popSet' : 'pop', p.x, p.y, now, n);
+    this.sprites.add('pop', p.x, p.y, now);
   }
 
   // Per display frame: the sprites over the camera

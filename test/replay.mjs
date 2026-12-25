@@ -30,7 +30,7 @@ if (version !== SESSION_VERSION && version !== 2) {
 if (version === 2) console.log('version 2 session (ME-rPPG + POS): POS is ignored, so the replayed kicks differ from the live ones');
 console.log(`${file}: ${events.length} events`, meta?.camera ? JSON.stringify(meta.camera) : '');
 
-const pipe = new Pipeline({filter: filterOptions, offset: meta?.offset});
+const pipe = new Pipeline({filter: filterOptions});
 
 // Kicks against taps: each tap's offset to the nearest kick within half a period
 function score(taps, kicks) {
@@ -74,7 +74,7 @@ for (const e of events) {
   }
   if (e.k === 's') pipe.sample(e.t, Number.isFinite(e.r) ? e.r : null, e.now);
   else if (e.k === 't') { pipe.tap(e.t); tapTimes.push(e.t); }
-  else if (e.k === 'p') { pipe.pinch(e.t); tapTimes.push(e.t); }
+  else if (e.k === 'p') { pipe.tap(e.t, 'p'); tapTimes.push(e.t); }
   else if (e.k === 'k') liveKicks.push(e.t);
 }
 

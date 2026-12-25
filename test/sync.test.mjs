@@ -1,14 +1,12 @@
 // node --test test/*.test.mjs
 //
-// The pulse map on a synthetic crop, pinches from a closing gap, and the
-// calibration they feed.
+// The pulse map on a synthetic crop, and pinches from a closing gap.
 
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {PulseMap, renderPulseMap} from '../src/pulsemap.js';
 import {faceMask} from '../src/roi.js';
 import {PinchDetector, pinchGap, fingerSpread, indexPinch, Hands} from '../src/pinch.js';
-import {Calibration, MAX_OFFSET_MS} from '../src/taps.js';
 import {Pipeline} from '../src/pipeline.js';
 import {BoxFilter} from '../src/roi.js';
 import {rng} from './sim.js';
@@ -242,42 +240,16 @@ test('hands: the fingers of each hand go apart on their own', () => {
   assert.deepEqual(at, ['', 'left', '', 'right', '', '', 'left']);
 });
 
-test('calibration: 8 pinches that agree set the offset; scattered ones do not', () => {
-  const beats = cal => { for (let k = 0; k < 40; k++) cal.beat(1000 + k * 800); };
-  const cal = new Calibration();
-  beats(cal);
-  const randn = rng(3), runs = [];
-  for (let k = 0; k < 12; k++) runs.push(cal.pinch(1000 + k * 800 - 120 + 15 * randn()));
-  assert.deepEqual(runs.map(r => r.n), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]);
-  assert.deepEqual(runs.map(r => r.set), [...Array(7).fill(false), ...Array(5).fill(true)]);
-  assert.ok(Math.abs(cal.offset + 120) < 15, `${cal.offset}`);
-  // A pause starts the run over
-  assert.deepEqual(cal.pinch(1000 + 20 * 800), {n: 1, of: 8, set: false});
-  const noisy = new Calibration(50);
-  beats(noisy);
-  for (let k = 0; k < 16; k++) assert.equal(noisy.pinch(1000 + k * 800 + 200 * randn()).set, false);
-  assert.equal(noisy.offset, 50);
-  assert.equal(new Calibration().pinch(5000).n, 0, 'no kick yet');
-  assert.equal(new Calibration('1e9').offset, MAX_OFFSET_MS);
-  assert.equal(new Calibration('x').offset, 0);
-});
-
-test('pipeline: kicks play the offset from the filter\'s beats, still committed ahead', () => {
-  const kicks = offset => {
-    const pipe = new Pipeline({offset}), out = [];
-    pipe.solid = true;
-    for (let k = 0; k < 12; k++) pipe.filter.addBeat(1000 + k * 800, 10, 'x');
-    for (let now = 9900; now < 14000; now += 1000 / 60) for (const tick of pipe.advance(now)) out.push({at: now, t: tick.tPlay});
-    return out;
-  };
-  const waiting = new Pipeline();
-  for (let k = 0; k < 12; k++) waiting.filter.addBeat(1000 + k * 800, 10, 'x');
-  assert.deepEqual(waiting.advance(10000), [], 'no kick before the first good window');
-  const plain = kicks(0), early = kicks(-150);
-  assert.ok(plain.length >= 4 && early.length >= 4);
-  for (const k of early) {
+test('pipeline: no kick before the first good window; then on the filter\'s beats, committed ahead', () => {
+  const pipe = new Pipeline(), out = [];
+  for (let k = 0; k < 12; k++) pipe.filter.addBeat(1000 + k * 800, 10, 'x');
+  assert.deepEqual(pipe.advance(9900), [], 'no kick before the first good window');
+  pipe.solid = true;
+  for (let now = 9900; now < 14000; now += 1000 / 60) for (const tick of pipe.advance(now)) out.push({at: now, t: tick.tPlay});
+  assert.ok(out.length >= 4);
+  for (const k of out) {
     assert.ok(k.t - k.at >= 20, `lead ${k.t - k.at}`);
-    assert.ok(Math.abs((k.t - 1000 + 150) / 800 - Math.round((k.t - 1000 + 150) / 800)) < 0.01, `${k.t}`);
+    assert.ok(Math.abs((k.t - 1000) / 800 - Math.round((k.t - 1000) / 800)) < 0.01, `${k.t}`);
   }
 });
 

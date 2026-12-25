@@ -17,8 +17,8 @@
 //     the next kick
 //   whatever you do is also drawn at once, as pixel art over the camera
 //     (view.js, sprites.js): tears, the mouth, chevrons, sparks, pops
-//   camera frame ─► hand-worker (pinches) ─► pipeline.js: a tap that also
-//     sets the kicks' offset, kept in localStorage
+//   camera frame ─► hand-worker ─► each pinch a crash cymbal and a pop,
+//     and a tap for the TAPS row
 //
 // The page shows the camera and the pulse map; the rest is behind the
 // question mark. Space (or the TAP button) on each pulse you feel scores
@@ -45,8 +45,6 @@ const HAND_IDLE_MS = 60;         // between looks for a hand while none is in si
 // Every frame goes on this long after a hand was last seen: one may be lost for a frame or two mid-pinch. No
 // longer: while every frame goes to the hand worker, the face worker misses about 2 % of its own
 const HAND_KEEP_MS = 600;
-const PINCH_NOTE_MS = 2500;      // a pinch's count stays in the corner this long
-const OFFSET_KEY = 'cardiacbeats.offset';
 const TIMBRE_MS = 30;
 const SETTLE_MS = 1500;           // auto-exposure settles before it is locked
 const READOUT_MS = 100;
@@ -58,15 +56,11 @@ const modelWorker = new Worker(new URL('./model-worker.js', import.meta.url), {t
 // The face worker's crops go straight to the model worker
 const crops = new MessageChannel();
 modelWorker.postMessage({port: crops.port2}, [crops.port2]);
-// localStorage throws where storage is blocked: then the offset lasts the visit
-const stored = {
-  get: () => { try { return localStorage.getItem(OFFSET_KEY); } catch { return null; } },
-  set: v => { try { v === null ? localStorage.removeItem(OFFSET_KEY) : localStorage.setItem(OFFSET_KEY, v); } catch { /* blocked */ } },
-};
-const offsetAtStart = Number(stored.get()) || 0;
+// Pinches once moved the kicks, and the page kept by how much: no longer
+try { localStorage.removeItem('cardiacbeats.offset'); } catch { /* blocked */ }
 // Every input is recorded, for SAVE THE SESSION (about 4 kB per second)
-const pipe = new Pipeline({record: true, offset: offsetAtStart});
-const {filter, beats, taps, win, marks, calibration} = pipe;
+const pipe = new Pipeline({record: true});
+const {filter, beats, taps, win, marks} = pipe;
 const blinks = new BlinkDetector();
 const blinkCount = {both: 0, left: 0, right: 0};
 const mouth = {mar: NaN, open: 0};
@@ -90,7 +84,7 @@ const ready = name => worker => new Promise((ok, fail) => worker.addEventListene
 }));
 // Each model's sounds join as it is ready; a failure is in the log
 // The pose and hand models load behind the face's, before START is pressed
-let faceReady = false, audio = null, pinchNote = {until: -Infinity, text: ''};
+let faceReady = false, audio = null;
 ready('face landmarker')(faceWorker).then(() => { faceReady = true; }, () => {}).then(startPose);
 ready('me-rppg')(modelWorker).catch(() => {});
 faceWorker.postMessage({type: 'init', port: crops.port1}, [crops.port1]);
@@ -141,8 +135,7 @@ function startPose() {
   poseWorker.postMessage({type: 'init'});
 }
 
-// Pinches are a bonus too. Each is a tap; a run of them sets the kicks'
-// offset (taps.js), which is kept for the next visit
+// Pinches are a bonus too: finger cymbals. Each is also a tap, which only measures (taps.js)
 function startHands() {
   handWorker = new Worker(new URL('./hand-worker.js', import.meta.url), {type: 'module'});
   handWorker.addEventListener('message', ({data}) => {
@@ -162,25 +155,14 @@ function startHands() {
     perf.handMs = data.ms;
     perf.handEvery += 0.1 * (Math.min(1000, lastHand - handAt) - perf.handEvery);
     handAt = lastHand;
-    // A pinch begins: at once a crash where the hand is on the picture, and a pop with the count it will have
+    // A pinch begins: at once a crash on the side the hand is on, and a pop where it is on the picture
     for (const p of data.touches) {
       const now = performance.now();
       sound?.crash({amp: 0.175, pan: 0.6 * (1 - 2 * p.x)});
-      view.pinch(p, calibration.count(now), false, now);
+      view.pinch(p, now);
     }
-    // A frame or two later it is timed: what it did to the kicks
-    for (const p of data.pinches) {
-      const {n, of, set} = pipe.pinch(p.t), now = performance.now();
-      pinchNote = {until: now + PINCH_NOTE_MS, text: !n ? 'PINCH: WAIT FOR THE KICK' : n < of ? `PINCH ${n} OF ${of}`
-        : set ? `PINCH ${n}: THE KICK IS ON YOUR PULSE (${signed(calibration.offset)} MS)` : `PINCH ${n}: TOO UNEVEN, KEEP TO YOUR PULSE`};
-      view.wait(pinchNote.text);
-      if (!set) continue;
-      stored.set(calibration.offset.toFixed(1));
-      view.log(`pinch sync: kicks ${signed(calibration.offset)} ms from the beat`);
-      // It set the kicks: a larger burst; the first time in a run, three notes too
-      view.pinch(p, n, true, now);
-      if (n === of) sound?.play(conductor.flash(now, gestures.target), true);
-    }
+    // A frame or two later it is timed: a tap
+    for (const p of data.pinches) pipe.tap(p.t, 'p');
   });
   handWorker.postMessage({type: 'init'});
 }
@@ -262,7 +244,7 @@ function loop() {
   const readout = now - lastReadout >= READOUT_MS;
   if (readout) {
     lastReadout = now;
-    view.wait(now < pinchNote.until ? pinchNote.text : waiting());
+    view.wait(waiting());
   }
   // Behind the question mark
   if (!view.infoOpen) return;
@@ -303,7 +285,7 @@ function rows(now) {
     ['BEAT FILTER', c.haveRate ? `${f1(c.bpm)} ± ${f1(c.sigmaBpm)} BPM   NEXT BEAT ± ${f0(c.sigmaPhaseMs)} MS   ${c.status.toUpperCase()}   ${c.beatsUsed} BEATS, ${c.beatsOutliers} OUTLIERS` : 'NO RATE YET'],
     ['BEAT SD', `NEWEST BEATS ± ${f0(s.sdEdge)} MS (${s.nEdge})`],
     ['TAPS', t.n ? `${t.n}   TAP - KICK ${signed(t.mean)} ± ${f0(t.sd)} MS   TAP RATE ${f1(t.bpm)} BPM` : 'TAP ON EACH PULSE YOU FEEL'],
-    ['PINCH SYNC', `KICKS ${signed(calibration.offset)} MS FROM THE BEAT   ${calibration.run.length} PINCHES IN THIS RUN   THUMB TO INDEX ${pinchGapNow === null ? 'NO HAND' : `${pinchGapNow.toFixed(2)} PALMS`}`],
+    ['PINCH', `THUMB TO INDEX ${pinchGapNow === null ? 'NO HAND' : `${pinchGapNow.toFixed(2)} PALMS`}`],
     ['TIMING', `FACE ${f1(perf.faceMs)} MS/FRAME   MODEL ${f1(perf.modelMs)} MS/FRAME   POSE ${f1(perf.poseMs)} MS   HAND ${f1(perf.handMs)} MS, EVERY ${f0(perf.handEvery)} MS   FRAMES DROPPED ${perf.dropped}/${perf.frames}   CAPTURE TO FACE ${f0(perf.lag.face)} MS   KICKS LATE ${perf.late}`],
     ['BLINKS', `${blinkCount.both} BLINKS   ${blinkCount.left} LEFT WINKS   ${blinkCount.right} RIGHT WINKS   EYES OPEN: LEFT ${f0(100 * blinks.state().left.n)} %   RIGHT ${f0(100 * blinks.state().right.n)} %`],
     ['BROWS', `${g.brow > 0.15 ? 'RAISED' : g.brow < -0.15 ? 'FROWN' : 'AT REST'}   ${signed(g.brow * 100)}   ${gestures.flashes} RAISES`],
@@ -378,14 +360,9 @@ function tap(t) {
 view.startButton.addEventListener('click', start);
 view.tapButton.addEventListener('pointerdown', e => tap(e.timeStamp));
 view.resetTapsButton.addEventListener('click', () => pipe.resetTaps());
-view.resetSyncButton.addEventListener('click', () => {
-  calibration.offset = 0;
-  calibration.run = [];
-  stored.set(null);
-});
 // The whole session as JSON, for node test/replay.mjs
 view.saveButton.addEventListener('click', () => {
-  const session = pipe.session({userAgent: navigator.userAgent, camera, exposure, clock, perf, offset: offsetAtStart,
+  const session = pipe.session({userAgent: navigator.userAgent, camera, exposure, clock, perf,
     savedAt: new Date().toISOString()});
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([JSON.stringify(session)], {type: 'application/json'}));
@@ -410,6 +387,6 @@ for (const type of ['keydown', 'keypress', 'keyup']) {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sound?.on(true); });
 hiddenTicks(play);
 
-window.cardiacbeats = {view, pipe, filter, beats, taps, calibration, win, perf, marks, blinks, mouth, gestures, conductor,
+window.cardiacbeats = {view, pipe, filter, beats, taps, win, perf, marks, blinks, mouth, gestures, conductor,
   get sound() { return sound; }};   // for the console and tests
 requestAnimationFrame(loop);

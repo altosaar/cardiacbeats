@@ -6,8 +6,7 @@
 //     ─► window.js (30 Hz grid, last 300 samples)
 //     └─ every 1 s once full: the window ─► signal.js ─► beats.js: its
 //        beats, for the filter
-//   advance() per display frame ─► beatfilter.js ─► ticks (kicks), each
-//     played the calibration's offset from the filter's beat (taps.js).
+//   advance() per display frame ─► beatfilter.js ─► ticks (kicks).
 //     The first kick waits for the first window that passes the gate;
 //     from then on they never stop
 //
@@ -20,24 +19,22 @@ import {SampleWindow} from './window.js';
 import {FS, analyse} from './signal.js';
 import {createBeatFilter} from './beatfilter.js';
 import {createBeats} from './beats.js';
-import {TapScore, Calibration} from './taps.js';
+import {TapScore} from './taps.js';
 
 const UPDATE_MS = 1000;
 const KEEP_MS = 9000;             // marks kept for the timeline
 // Sessions: version 1 (the BeatFormer page) holds mean colours and cannot
 // be replayed here; version 2 (ME-rPPG + POS) also holds POS's skin means,
-// which replay ignores; version 3 holds ME-rPPG's output only (and, since
-// the pinch, pinches 'p' and the offsets they set 'o'; meta.offset is the
-// offset at the start)
+// which replay ignores; version 3 holds ME-rPPG's output only (taps 't',
+// pinches 'p', which are taps too)
 export const SESSION_VERSION = 3;
 
 export class Pipeline {
-  constructor({record = false, filter: filterOptions = {}, offset = 0} = {}) {
+  constructor({record = false, filter: filterOptions = {}} = {}) {
     this.win = new SampleWindow();
     this.filter = createBeatFilter(filterOptions);
     this.beats = createBeats(this.filter);
     this.taps = new TapScore();
-    this.calibration = new Calibration(offset);
     this.marks = {model: [], kicks: [], taps: [], modelPeaks: []};
     this.lastUpdate = -Infinity;
     this.last = null;             // latest window: {model, gate, tEnd}
@@ -70,13 +67,11 @@ export class Pipeline {
     this.marks.modelPeaks = peaks;
   }
 
-  // Per display frame: the kicks to schedule. The filter runs on a clock
-  // the offset behind, so a kick moved earlier is still committed in time
+  // Per display frame: the kicks to schedule
   advance(now) {
-    const offset = this.calibration.offset, ticks = this.solid ? this.filter.advance(now - offset) : [];
+    const ticks = this.solid ? this.filter.advance(now) : [];
     for (const tick of ticks) {
-      this.calibration.beat(tick.tTick);
-      tick.tPlay = tick.tTick + offset;
+      tick.tPlay = tick.tTick;
       this.taps.tick(tick.tPlay);
       this.marks.kicks.push(tick.tPlay);
       this.log?.push({k: 'k', now, t: tick.tPlay});
@@ -92,15 +87,6 @@ export class Pipeline {
     this.log?.push({k: kind, now: t, t});
     this.taps.tap(t);
     this.marks.taps.push(t);
-  }
-
-  // A pinch at t: a tap that also calibrates. Returns the calibration's
-  // {n, of, set}
-  pinch(t) {
-    this.tap(t, 'p');
-    const run = this.calibration.pinch(t);
-    if (run.set) this.log?.push({k: 'o', now: t, ms: this.calibration.offset});
-    return run;
   }
 
   resetTaps() {

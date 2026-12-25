@@ -3,7 +3,7 @@
 // (GRID, scaled up without smoothing by the page), in white, each cell
 // with a black one down and to its right, so it also shows on a bright wall. The page
 // shows the camera as a mirror, so whoever places a sprite mirrors its x;
-// the art itself is never flipped, and numbers read the right way. Pure
+// the art itself is never flipped. Pure
 // but for the canvas context it is given.
 //
 //   const sprites = new Sprites();
@@ -26,12 +26,6 @@ const ART = {
   dot: ['#'],
   cornerA: ['###', '#..', '#..'], cornerB: ['###', '..#', '..#'], cornerC: ['#..', '#..', '###'], cornerD: ['..#', '..#', '###'],
 };
-
-// Digits, 3 × 5
-const DIGITS = ['###|#.#|#.#|#.#|###', '.#.|##.|.#.|.#.|###', '###|..#|###|#..|###', '###|..#|###|..#|###', '#.#|#.#|###|..#|..#',
-  '###|#..|###|..#|###', '###|#..|###|#.#|###', '###|..#|..#|..#|..#', '###|#.#|###|#.#|###', '###|#.#|###|..#|###'].map(d => d.split('|'));
-// A number as rows, its digits a column apart
-const number = n => String(n).split('').map(d => DIGITS[d]).reduce((rows, d) => rows.map((r, j) => `${r}.${d[j]}`));
 
 // A burst: `count` dots on a ring of radius r, turned by `turn`
 const ring = (count, r, alpha, turn = 0) => Array.from({length: count}, (_, k) => {
@@ -60,20 +54,16 @@ const KINDS = {
   // Moving: dust drifts off; stillness after it: motes rise
   speck: [600, (u, e) => [['dot', e.vx * u, e.vy * u, 1 - u]]],
   mote: [1600, (u, e) => [['dot', 2 * Math.sin(6 * u + e.vx), -34 * u, Math.min(1, 3 * u) * (1 - u)]]],
-  // A pinch: a pop, eight dots flying out, under its count (e.n). The
-  // pinch that sets the kicks' offset bursts twice as far, in two rings
-  pop: [700, (u, e) => [...ring(8, 2 + 7 * Math.sqrt(u), 1 - u), [number(e.n), 0, -9 - 3 * u, 1 - u * u]]],
-  popSet: [1100, (u, e) => [...ring(12, 3 + 13 * Math.sqrt(u), 1 - u), ...ring(8, 2 + 7 * Math.sqrt(u), 1 - u, 0.4),
-    ['spark', 0, 0, 1 - u], [number(e.n), 0, -10 - 4 * u, 1 - u * u]]],
+  // A pinch: a pop, eight dots flying out
+  pop: [700, u => ring(8, 2 + 7 * Math.sqrt(u), 1 - u)],
 };
 
 export class Sprites {
   constructor() { this.live = []; }
 
-  // One sprite of a kind at (x, y), in grid cells, born at t0 (ms); n: the
-  // number a pop shows
-  add(kind, x, y, t0, n = 0) {
-    this.live.push({kind, x, y, t0, n, vx: 16 * (Math.random() - 0.5), vy: 16 * (Math.random() - 0.5)});
+  // One sprite of a kind at (x, y), in grid cells, born at t0 (ms)
+  add(kind, x, y, t0) {
+    this.live.push({kind, x, y, t0, vx: 16 * (Math.random() - 0.5), vy: 16 * (Math.random() - 0.5)});
   }
 
   // Everything alive at `now`. mouth: {x, y, rx, ry, open 0..1, flash 0..1}
