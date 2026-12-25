@@ -1,11 +1,13 @@
-// The page: the camera with the face box, and the pulse map; behind the
+// The page: the camera with its sprites, and the pulse map; behind the
 // question mark, the readout table, timeline strip and log. Draws only;
 // main.js decides what to show.
 //
 // SPDX-License-Identifier: GPL-3.0-only
 
+import {Sprites, GRID} from './sprites.js';
+
 const FG = '#fff';
-const PINCH_MS = 150;            // a pinch's mark stays this long
+const MOUTH_FLASH_MS = 180;      // the mouth's outline is filled this long as it opens
 const PAST_MS = 8000;
 const AHEAD_MS = 600;
 const LABEL_W = 64;
@@ -38,7 +40,12 @@ export class View {
     this.logEl = $('log');
     this.lines = [];
     this.rows = new Map();
-    this.pinched = null;
+    this.sprites = new Sprites();
+    this.frame = {w: 4, h: 3};   // the camera's shape
+    this.anchors = null;         // where the eyes, brows and mouth are, in grid cells
+    this.handsAt = [];           // where the hands are
+    this.mouthOpen = 0;
+    this.mouthSince = -Infinity; // when the mouth last opened
     const help = $('help'), info = $('info');
     const show = open => {
       info.hidden = !open;
@@ -85,27 +92,60 @@ export class View {
     }
   }
 
-  // A pinch seen at {x, y} (normalized to the frame): marked for a moment,
-  // filled when it set the kicks' offset
-  pinch(point, set) {
-    this.pinched = {...point, set, until: performance.now() + PINCH_MS};
+  // A point of the camera's picture (normalized) in grid cells, mirrored
+  // as the video is, and cut as object-fit: cover cuts it
+  cell({x, y}) {
+    const {w, h} = this.frame, s = Math.max(GRID.w / w, GRID.h / h);
+    return {x: GRID.w - 1 - ((GRID.w - w * s) / 2 + x * w * s), y: (GRID.h - h * s) / 2 + y * h * s};
   }
 
-  // ME-rPPG's face box over the video, and a square on a pinch
-  face({box}) {
-    const {ctx, w, h} = fit(this.overlay);
-    ctx.clearRect(0, 0, w, h);
-    if (!box) return;
-    // object-fit: cover
-    const s = Math.max(w / box.frameW, h / box.frameH);
-    const ox = (w - box.frameW * s) / 2, oy = (h - box.frameH * s) / 2;
-    ctx.strokeStyle = ctx.fillStyle = FG;
-    ctx.lineWidth = 1.5;
-    ctx.strokeRect(ox + box.x * s, oy + box.y * s, box.w * s, box.h * s);
-    const p = this.pinched;
-    if (p && performance.now() < p.until) {
-      ctx[p.set ? 'fillRect' : 'strokeRect'](ox + p.x * box.frameW * s - 12, oy + p.y * box.frameH * s - 12, 24, 24);
-    }
+  // Per face frame: the face worker's points {eyes: {left, right}, brows:
+  // {left, right}, mouth: {x, y, w, h}} (normalized; sides are the person's
+  // own) or null, the frame's size, and how open the mouth is, 0..1
+  face(points, frame, mouthOpen, now) {
+    if (frame) this.frame = frame;
+    if (mouthOpen > 0.15 && this.mouthOpen <= 0.15) this.mouthSince = now;
+    this.mouthOpen = mouthOpen;
+    const s = Math.max(GRID.w / this.frame.w, GRID.h / this.frame.h);
+    this.anchors = points && {
+      eyes: {left: this.cell(points.eyes.left), right: this.cell(points.eyes.right)},
+      brows: {left: this.cell(points.brows.left), right: this.cell(points.brows.right)},
+      mouth: {...this.cell(points.mouth), rx: Math.max(2, points.mouth.w * this.frame.w * s / 2), ry: Math.max(1, points.mouth.h * this.frame.h * s / 2 + 1)},
+    };
+  }
+
+  // The pose worker's hands, [{x, y} | null, ...] (normalized), or null
+  hands(hands) {
+    this.handsAt = (hands ?? []).filter(Boolean).map(p => this.cell(p));
+  }
+
+  // Something happened: its sprites, where it happened. kind: 'tear'
+  // (which: 'left', 'right' or 'both'), 'browUp', 'frown', 'near',
+  // 'raised', 'spread', 'lean', 'motion', 'still'
+  react(kind, now, which = 'both') {
+    const add = (k, p) => this.sprites.add(k, p.x, p.y, now), a = this.anchors;
+    const sides = which === 'both' ? ['left', 'right'] : [which];
+    if (kind === 'tear' && a) sides.forEach(side => add('tear', a.eyes[side]));
+    else if ((kind === 'browUp' || kind === 'frown') && a) sides.forEach(side => add(kind, a.brows[side]));
+    else if (kind === 'near' || kind === 'raised') this.handsAt.forEach(p => add(kind, p));
+    else if (kind === 'spread') this.handsAt.forEach(p => add(p.x < GRID.w / 2 ? 'spreadLeft' : 'spreadRight', p));
+    else if (kind === 'lean') [[2, 2], [GRID.w - 3, 2], [2, GRID.h - 3], [GRID.w - 3, GRID.h - 3]].forEach(([x, y], i) => add(`corner${'ABCD'[i]}`, {x, y}));
+    else if (kind === 'motion') for (let i = 0; i < 10; i++) add('speck', {x: GRID.w * Math.random(), y: GRID.h * Math.random()});
+    else if (kind === 'still') for (let i = 0; i < 12; i++) add('mote', {x: GRID.w * (i + Math.random()) / 12, y: GRID.h - 4 - 20 * Math.random()});
+  }
+
+  // A pinch at {x, y} (normalized): a pop with its count n, larger when it
+  // set the kicks' offset
+  pinch(point, n, set, now) {
+    const p = this.cell(point);
+    this.sprites.add(set ? 'popSet' : 'pop', p.x, p.y, now, n);
+  }
+
+  // Per display frame: the sprites over the camera
+  draw(now) {
+    const m = this.anchors?.mouth;
+    this.sprites.draw(this.overlay.getContext('2d'), now, m && {...m, open: this.mouthOpen,
+      flash: Math.max(0, 1 - (now - this.mouthSince) / MOUTH_FLASH_MS)});
   }
 
   // The pulse map: RGBA bytes for its canvas (pulsemap.js)

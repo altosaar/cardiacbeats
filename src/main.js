@@ -12,7 +12,11 @@
 //     ├─ blinks.js ─► a bell per blink, by side for a wink
 //     └─ mouth aspect ratio ─► the pad's filter
 //   every 80 ms ─► pose-worker (hands, shoulders, motion) ─► gestures.js ─►
-//     conductor.js: how bright, how fast, how open the harmony is
+//     conductor.js: how bright, how fast, how open the harmony is; and
+//     as each gesture begins, its own notes at once and a new chord on
+//     the next kick
+//   whatever you do is also drawn at once, as pixel art over the camera
+//     (view.js, sprites.js): tears, the mouth, chevrons, sparks, pops
 //   camera frame ─► hand-worker (pinches) ─► pipeline.js: a tap that also
 //     sets the kicks' offset, kept in localStorage
 //
@@ -36,7 +40,7 @@ import {View} from './view.js';
 // Mouth: lip gap / mouth width at which the filter starts to open, and is
 // fully open
 const MOUTH_FROM = 0.03, MOUTH_TO = 0.6;
-const POSE_EVERY_MS = 80;        // at least, and twice what a pose takes
+const POSE_EVERY_MS = 80;        // at least, and twice what a pose takes (at 50 the face worker missed 2 % of frames)
 const HAND_IDLE_MS = 200;        // between looks for a hand while none is in sight
 const PINCH_NOTE_MS = 2500;      // a pinch's count stays in the corner this long
 const OFFSET_KEY = 'cardiacbeats.offset';
@@ -122,6 +126,7 @@ function startPose() {
     poseBusy = false;
     perf.poseMs = data.ms;
     gestures.pose(data.features, data.diff);
+    view.hands(data.features?.hands ?? null);
   });
   poseWorker.postMessage({type: 'init'});
 }
@@ -139,7 +144,7 @@ function startHands() {
     perf.handMs = data.ms;
     for (const p of data.pinches) {
       const {n, of, set} = pipe.pinch(p.t), now = performance.now();
-      view.pinch(p, set);
+      view.pinch(p, n, set, now);
       // At once, in the camera's corner: the count, then what it did
       pinchNote = {until: now + PINCH_NOTE_MS, text: !n ? 'PINCH: WAIT FOR THE KICK' : n < of ? `PINCH ${n} OF ${of}`
         : set ? `PINCH ${n}: THE KICK IS ON YOUR PULSE (${signed(calibration.offset)} MS)` : `PINCH ${n}: TOO UNEVEN, KEEP TO YOUR PULSE`};
@@ -158,23 +163,23 @@ faceWorker.addEventListener('message', ({data}) => {
   if (data.type !== 'sample') return;
   faceBusy = false;
   perf.faceMs = data.ms;
-  if (!document.hidden) {
-    view.face(data);
-    if (data.map) view.map(data.map);
-  }
-  gestures.face(data.box ? data.box.h / data.box.frameH : null);
-  // Blinks: a bell as soon as an eye starts to close
+  const now = performance.now();
+  // Mouth: the pad's filter, on every frame, and its outline on the picture
+  mouth.mar = data.mar ?? NaN;
+  mouth.open = ramp(data.mar ?? 0, MOUTH_FROM, MOUTH_TO);
+  sound?.mouth(mouth.open);
+  view.face(data.points ?? null, data.frame, mouth.open, now);
+  if (data.map && !document.hidden) view.map(data.map);
+  gestures.face(data.faceHeight ?? null);
+  // Blinks: a bell and a tear as soon as an eye starts to close
   for (const e of blinks.push(data.t, data.eyes ?? null)) {
     if (e.type !== 'close') continue;
     blinkCount[e.eyes]++;
     sound?.bell(conductor.bell(e.eyes));
+    view.react('tear', now, e.eyes);
   }
   const eyes = blinks.eyes;
   gestures.brow(data.brows ?? null, eyes.left.closed || eyes.right.closed);
-  // Mouth: the pad's filter, on every frame
-  mouth.mar = data.mar ?? NaN;
-  mouth.open = ramp(data.mar ?? 0, MOUTH_FROM, MOUTH_TO);
-  sound?.mouth(mouth.open);
 });
 
 // ---- per camera frame: ME-rPPG's output ------------------------------------
@@ -195,12 +200,22 @@ modelWorker.addEventListener('message', ({data}) => {
 // so the page plays on in a background tab
 function play(now) {
   const flashes = gestures.flashes, g = gestures.step(now);
-  if (gestures.flashes > flashes) sound?.play(conductor.flash(now + 20));
+  if (gestures.flashes > flashes) {
+    sound?.play(conductor.flash(now + 20));
+    view.react('browUp', now);
+  }
+  // A gesture begins: its notes and its sprites at once
+  for (const kind of gestures.take()) {
+    sound?.play(conductor.gesture(kind, now + 20));
+    view.react(kind, now);
+  }
   for (const tick of pipe.advance(now)) {
     // How sure the beat is: the filter's next-beat sd, less without a good window
     const c = filter.state(now), good = pipe.last?.gate.good && c.status === 'tracking';
     sure += 0.35 * ((good ? 1 : 0.35) * (1 - 0.7 * ramp(c.sigmaPhaseMs, 25, 90)) - sure);
-    if (sound?.play(conductor.beat(tick, sure, g))) perf.late++;
+    const events = conductor.beat(tick, sure, g);
+    if (sound?.play(events)) perf.late++;
+    if (events.some(e => e.release)) view.react('still', now);
   }
   if (sound && now - lastTimbre >= TIMBRE_MS) {
     lastTimbre = now;
@@ -213,6 +228,7 @@ function loop() {
   if (document.hidden) return;
   const now = performance.now();
   play(now);
+  view.draw(now);
   const readout = now - lastReadout >= READOUT_MS;
   if (readout) {
     lastReadout = now;
@@ -364,6 +380,6 @@ for (const type of ['keydown', 'keypress', 'keyup']) {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sound?.on(true); });
 hiddenTicks(play);
 
-window.cardiacbeats = {pipe, filter, fusion, taps, calibration, win, perf, marks, blinks, mouth, gestures, conductor,
+window.cardiacbeats = {view, pipe, filter, fusion, taps, calibration, win, perf, marks, blinks, mouth, gestures, conductor,
   get sound() { return sound; }};   // for the console and tests
 requestAnimationFrame(loop);

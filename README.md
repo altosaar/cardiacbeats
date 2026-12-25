@@ -27,8 +27,14 @@ page's own (frames are then stamped on arrival, less the camera's delay
 last measured in sight). A phone that takes the camera from a hidden page
 stops the pulse; the beat filter then coasts.
 
-The page shows two pictures: the camera with the face box, and the
-[pulse map](#pulse-map). The question mark opens everything else over
+The page shows two pictures: the camera, and the [pulse map](#pulse-map).
+Whatever you do is answered at once, in sound and as pixel art over the
+camera, where it happens (`src/sprites.js`, on a 160×120 grid): a tear
+falls from an eye that blinks, the mouth's outline lights up as it opens,
+chevrons rise from raised brows and sink from a frown, the hands twinkle
+(near the head), send up arrows (raised) or angles outwards (apart), the
+picture's corners close in as you lean in, dust drifts when you move and
+motes rise when you are still again, and each pinch pops with its count. The question mark opens everything else over
 them: what each movement does to the sound, the buttons, the timeline, the
 readout, the log and the link to the source. Desktop Chrome or
 Edge. Deployed at <https://cardiacbeats.pages.dev/> (Cloudflare Pages):
@@ -65,11 +71,11 @@ it.
 
 A pinch takes that offset out, with no keyboard: with two fingers of one
 hand on your neck, pinch thumb and index of the other on each pulse you
-feel. Each pinch is a tap: a square marks it on the video, and the
-camera's corner counts it at once (PINCH 3 OF 8). From the 8th
+feel. Each pinch is a tap: it pops on the video with its count, and the
+camera's corner counts it too (PINCH 3 OF 8). From the 8th
 pinch of a run on (pinches under 2 s apart), each sets the kicks' offset
 from the beat to the median of the run's last 16, if they agree (robust sd
-within 80 ms; the square is then filled, the corner says the kick is on
+within 80 ms; the pop is then a larger burst, the corner says the kick is on
 your pulse, and three notes climb); scattered pinches change nothing, and
 the corner says they are too uneven.
 The offset (at most ± 300 ms) is kept in `localStorage`; CLEAR THE PINCH CHANGE
@@ -152,6 +158,7 @@ that picture.
 | `src/conductor.js` | What the music does on each beat; tension and release (pure) |
 | `src/sound.js` | SuperCollider's engine (SuperSonic): events stamped with the time they should be heard |
 | `src/view.js` | Drawing |
+| `src/sprites.js` | The pixel art over the camera: tears, the mouth, chevrons, sparks, pops with their count |
 | `synth/` | `cardiacbeats.scd`, the SynthDefs, and `defs/`, compiled by `npm run synths` (needs SuperCollider 3.14; not needed to run the page) |
 | `models/merppg/` | ME-rPPG: `model.onnx`, its initial state (`state.bin`, `state-layout.json`) and `LICENSE` |
 | `tools/` | `import-merppg.mjs` (models/merppg/ from an ME-rPPG checkout), `golden-merppg.py` (test vectors); not deployed |
@@ -254,7 +261,7 @@ within two frames and fades over the rest of it.
 
 The crop for the map comes from the face box held steady by a One Euro
 filter (0.4 Hz at rest, faster with speed), so the picture does not jump
-and each cell stays on the same skin; the box on the video is that one.
+and each cell stays on the same skin.
 ME-rPPG still gets the unsmoothed box, as it was trained.
 
 ### Speed
@@ -323,6 +330,14 @@ three notes climb the chord into the first kick.
 | Moving | Chords every 2 beats instead of 8, a denser arpeggio, more detuning |
 | Heart speeding up, slowing | The key moves up or down by fifths; brighter or darker, the hall longer as it slows |
 | Stillness after moving | Tension built over about 12 s lets go: the harmony comes home, the hall opens, bells rise |
+
+Each of these also answers the moment it begins: the gesture's own short
+figure from the chord (two bright notes for hands by the head, a run to
+the top for hands up, the chord's two ends far left and right for hands
+apart, one low note for leaning in, three quick notes for moving, two
+falling dark ones for a frown), and a new chord on the very next kick. Hands
+are seen about 12 times a second, so their answer comes within about 0.1 s
+(seeing them 20 times a second cost the face worker 2 % of its frames).
 
 Chords are stacked from the key's mode (maj9, min9, 6/9, 9sus, add9,
 quartal). Four voices glide to the next chord by the shortest way, without

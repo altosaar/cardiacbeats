@@ -140,8 +140,33 @@ export class Conductor {
 
   // The eyebrows go up: three quick notes climbing the chord, from t (ms)
   flash(t) {
+    this.sinceChord = Infinity;
     return this.harmony.tones(74, 98).slice(0, 3).map((midi, i) =>
       ({kind: 'pluck', t: t + 75 * i, midi, amp: 0.15 + 0.02 * i, pan: 0.35 * (i - 1), tone: 0.7, decay: 1.2}));
+  }
+
+  // A gesture begins (gestures.js onsets): a figure of its own from the
+  // chord, at once from t (ms), and the chord changes on the next kick
+  // instead of waiting its beats out
+  gesture(kind, t) {
+    const tones = (lo, hi) => this.harmony.tones(lo, hi);
+    const pluck = (midi, i, more) => ({kind: 'pluck', t: t + 60 * i, midi, amp: 0.14, pan: 0, tone: 0.6, decay: 1, ...more});
+    this.sinceChord = Infinity;
+    const figure = {
+      // Hands by the head: two bright notes, high
+      near: () => tones(79, 96).slice(0, 2).map((m, i) => pluck(m, i, {tone: 0.85, pan: i ? 0.4 : -0.4})),
+      // Hands up: four notes run to the top
+      raised: () => tones(76, 100).slice(-4).map((m, i) => pluck(m, i, {amp: 0.11 + 0.015 * i, decay: 1.3})),
+      // Hands apart: the chord's low and high ends at once, far left and far right
+      spread: () => { const all = tones(60, 96); return all.length ? [pluck(all[0], 0, {pan: -0.9, decay: 1.4}), pluck(all.at(-1), 0, {pan: 0.9, decay: 1.4})] : []; },
+      // Leaning in: one low, warm note
+      lean: () => tones(48, 62).slice(0, 1).map(m => pluck(m, 0, {amp: 0.2, tone: 0.15, decay: 1.5})),
+      // Moving: three quick notes up and down the chord
+      motion: () => { const all = tones(67, 88); return all.length ? [0, 2, 1].map((k, i) => pluck(all[k % all.length], i * 0.8, {tone: 0.7, decay: 0.7})) : []; },
+      // A frown: two dark notes, falling
+      frown: () => tones(55, 72).slice(0, 2).reverse().map((m, i) => pluck(m, i * 1.5, {tone: 0.1, decay: 1.3})),
+    }[kind];
+    return figure ? figure() : [];
   }
 
   // Slow settings of the sounds, any time

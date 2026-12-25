@@ -8,8 +8,10 @@
 //     its own, from the face box held steady (roi.js BoxFilter), so the
 //     picture does not jump and each cell stays on the same skin;
 //   - each eye's openness for blinks.js and the eyebrows for gestures.js,
-//     from the landmarker's blendshape scores (0.5 ms a frame), and the
-//     mouth's aspect ratio.
+//     from the landmarker's blendshape scores (0.5 ms a frame), the
+//     mouth's aspect ratio, and where the eyes, brows and mouth are, for
+//     the page's sprites.
+
 // IMAGE mode: VIDEO mode smooths the landmarks over time, a frame behind
 // a closing lid, for 2 ms less per frame.
 //
@@ -25,6 +27,8 @@ const MESH_POINTS = 468;
 
 // Mouth: inner lips (upper, lower) and corners (left, right)
 const MOUTH = [13, 14, 61, 291];
+// Where the page draws: under each eye and over each brow (the person's own sides)
+const LOWER_LID = {left: 374, right: 145}, BROW = {left: 334, right: 105};
 
 // The blendshape scores used, 0..1. Sides are the person's own
 const SCORES = ['eyeBlinkLeft', 'eyeBlinkRight', 'browInnerUp', 'browOuterUpLeft', 'browOuterUpRight', 'browDownLeft', 'browDownRight'];
@@ -65,7 +69,7 @@ function cut(bitmap, {x, y, w, h}) {
 
 function process(bitmap, t) {
   const found = landmarker.detect(bitmap), face = found.faceLandmarks[0];
-  if (!face) return {input: null, map: null, eyes: null, brows: null, mar: null, box: null};
+  if (!face) return {input: null, map: null, eyes: null, brows: null, mar: null, points: null};
   const {width: w, height: h} = bitmap;
   const score = {};
   for (const c of found.faceBlendshapes[0].categories) if (SCORES.includes(c.categoryName)) score[c.categoryName] = c.score;
@@ -77,12 +81,16 @@ function process(bitmap, t) {
   const mar = d(MOUTH[0], MOUTH[1]) / d(MOUTH[2], MOUTH[3]);    // lip gap / mouth width
   // ME-rPPG: the face mesh's bounding box at full resolution, area-averaged
   const fb = faceBox(face.slice(0, MESH_POINTS), w, h);
-  if (!fb) return {input: null, map: null, eyes, brows, mar, box: null};
+  const at = i => ({x: face[i].x, y: face[i].y});
+  const points = {eyes: {left: at(LOWER_LID.left), right: at(LOWER_LID.right)}, brows: {left: at(BROW.left), right: at(BROW.right)},
+    mouth: {x: (face[MOUTH[2]].x + face[MOUTH[3]].x) / 2, y: (face[MOUTH[0]].y + face[MOUTH[1]].y) / 2,
+      w: Math.abs(face[MOUTH[3]].x - face[MOUTH[2]].x), h: Math.abs(face[MOUTH[1]].y - face[MOUTH[0]].y)}};
+  const frame = {w, h};
+  if (!fb) return {input: null, map: null, eyes, brows, mar, points, frame};
   // The picture: the steady box, kept inside the frame
   const sb = steady.push(t, fb, w);
   sb.x = Math.max(0, Math.min(w - sb.w, sb.x));
   sb.y = Math.max(0, Math.min(h - sb.h, sb.y));
   const crop = cut(bitmap, sb);
-  return {input: cut(bitmap, fb), map: renderPulseMap(crop, pulse.push(t, crop)), eyes, brows, mar,
-    box: {...sb, frameW: w, frameH: h}};
+  return {input: cut(bitmap, fb), map: renderPulseMap(crop, pulse.push(t, crop)), eyes, brows, mar, points, frame, faceHeight: fb.h / h};
 }

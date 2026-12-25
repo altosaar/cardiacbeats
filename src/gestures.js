@@ -31,6 +31,10 @@ const MOTION_FULL = 9;           // mean grey-level change per frame pair above 
 const BROW_BASE_S = 20, BROW_HELD_S = 90;
 const BROW_UP = [0.1, 0.4], BROW_DOWN = [0.18, 0.45];   // above rest: where it starts and is full
 const FLASH_AT = 0.5, FLASH_REARM = 0.2;
+// A gesture's onset, for an answer at once (conductor.js gesture, the
+// page's sprites): its target, unsmoothed, going over the first value;
+// armed again under the second
+const ONSET = {near: [0.45, 0.2], raised: [0.45, 0.2], spread: [0.75, 0.5], lean: [0.5, 0.2], motion: [0.5, 0.2], frown: [0.5, 0.2]};
 const BLINK_HOLD_S = 0.4;        // the brows are held this long into a closure: a blink
 
 export const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
@@ -72,6 +76,23 @@ export class Gestures {
     this.lids = null;            // what closed lids add to the scores
     this.armed = true;
     this.flashes = 0;            // times the eyebrows went up
+    this.ready = Object.fromEntries(Object.keys(ONSET).map(k => [k, true]));
+    this.onsets = [];            // gestures begun since take()
+  }
+
+  // A gesture k at v now: its onset is noted once, until it has let go
+  onset(k, v) {
+    const [on, off] = ONSET[k];
+    if (this.ready[k] && v > on) { this.ready[k] = false; this.onsets.push(k); }
+    else if (v < off) this.ready[k] = true;
+  }
+
+  // The gestures begun since the last call: 'near', 'raised', 'spread',
+  // 'lean', 'motion', 'frown'
+  take() {
+    const out = this.onsets;
+    this.onsets = [];
+    return out;
   }
 
   // Face height as a share of the frame's, or null
@@ -80,6 +101,7 @@ export class Gestures {
     this.base ??= height;
     this.base += (height - this.base) * Math.min(1, dtS / LEAN_BASE_S);
     this.target.lean = clamp((height / this.base - 1) / LEAN_FULL, -1, 1);
+    this.onset('lean', this.target.lean);
   }
 
   // The face worker's brow scores {up, down}, or null, and whether an eye
@@ -101,16 +123,18 @@ export class Gestures {
     r.up += (scores.up - r.up) * a;
     r.down += (scores.down - r.down) * a;
     this.target.brow = r.s < 1 ? 0 : v;
+    this.onset('frown', -this.target.brow);
   }
 
   // One result of the pose worker: features or null, diff = mean grey-level
   // change since its last frame
   pose(features, diff) {
-    for (const k of ['near', 'raised', 'spread']) this.target[k] = features ? features[k] : REST[k];
+    for (const k of ['near', 'raised', 'spread']) this.onset(k, this.target[k] = features ? features[k] : REST[k]);
     if (!Number.isFinite(diff)) return;
     this.floor ??= diff;
     this.floor = diff < this.floor ? diff : this.floor + (diff - this.floor) / (MOTION_FLOOR_S * 12);
     this.target.motion = Math.sqrt(ramp(diff - this.floor, 0.4, MOTION_FULL));
+    this.onset('motion', this.target.motion);
   }
 
   // Move towards the targets; call at any rate

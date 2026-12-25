@@ -185,3 +185,37 @@ test('conductor: the trend follows the heart, not the filter settling at the sta
   run(30, 66, 0.9);
   assert.ok(c.trend < -0.3, `${c.trend}`);
 });
+
+test('gestures: each onset is noted once, at once, and again only after letting go', () => {
+  const g = new Gestures(), hands = v => ({near: v, raised: 0, spread: 0.3});
+  g.pose(hands(0.1), 1);
+  assert.deepEqual(g.take(), []);
+  g.pose(hands(0.6), 1);
+  g.pose(hands(0.9), 1);
+  assert.deepEqual(g.take(), ['near']);
+  g.pose(hands(0.3), 1);
+  g.pose(hands(0.6), 1);
+  assert.deepEqual(g.take(), [], 'not let go yet');
+  g.pose(hands(0.1), 1);
+  g.pose({near: 0.6, raised: 0.7, spread: 0.9}, 1);
+  assert.deepEqual(g.take(), ['near', 'raised', 'spread']);
+  for (let i = 0; i < 40; i++) g.face(0.4);
+  g.face(0.5);
+  assert.deepEqual(g.take(), ['lean']);
+});
+
+test('conductor: a gesture plays its own notes from the chord at once, and the next kick changes the chord', () => {
+  const c = new Conductor({random: seeded(4)});
+  assert.deepEqual(c.gesture('near', 0), [], 'no chord yet');
+  let t = 0;
+  for (let i = 0; i < 3; i++, t += 800) c.beat({tPlay: t, bpm: 75}, 1);
+  const chords = () => c.harmony.recent.length, before = chords();
+  for (const kind of ['near', 'raised', 'spread', 'lean', 'motion', 'frown']) {
+    const notes = c.gesture(kind, t + 100);
+    assert.ok(notes.length >= 1 && notes.every(e => e.kind === 'pluck' && e.t >= t + 100 && e.t < t + 400), kind);
+    assert.ok(notes.every(e => c.harmony.tones(0, 127).includes(e.midi)), `${kind} in the chord`);
+  }
+  assert.ok(c.gesture('spread', t)[0].pan < -0.8 && c.gesture('spread', t)[1].pan > 0.8);
+  assert.ok(c.beat({tPlay: t, bpm: 75}, 1).some(e => e.kind === 'chord'), 'a chord on the next kick');
+  assert.equal(chords(), before + 1);
+});
