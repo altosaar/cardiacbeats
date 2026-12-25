@@ -24,6 +24,7 @@ test('gestures: hands by the head, overhead, and out of the picture', () => {
   assert.deepEqual([rest.near, rest.raised], [0, 0]);
   assert.ok(head.near > 0.95 && head.raised > 0.5, JSON.stringify(head));
   const one = person({left: [0.13, 0.33]});
+  assert.ok(Math.max(...one.each.near) > 0.95 && Math.min(...one.each.near) === 0, 'each hand on its own');
   assert.ok(one.near > 0.5 && one.near < 0.75, `one hand ${one.near}`);
   const wide = person({left: [0.5, 0.55], right: [-0.5, 0.55]});
   assert.ok(wide.near < 0.05, JSON.stringify(wide));
@@ -191,19 +192,26 @@ test('conductor: the trend follows the heart, not the filter settling at the sta
 });
 
 test('gestures: each onset is noted once, at once, and again only after letting go', () => {
-  const g = new Gestures(), hands = v => ({near: v, raised: 0});
-  g.pose(hands(0.1), 1);
+  // Each hand's own level: left, right
+  const g = new Gestures(), hands = (near, raised = [0, 0]) => ({near: Math.max(...near), raised: Math.max(...raised), each: {near, raised}});
+  g.pose(hands([0.1, 0]), 1);
   assert.deepEqual(g.take(), []);
-  g.pose(hands(0.6), 1);
-  g.pose(hands(0.9), 1);
-  assert.deepEqual(g.take(), ['near']);
-  g.pose(hands(0.3), 1);
-  g.pose(hands(0.6), 1);
+  g.pose(hands([0.6, 0]), 1);
+  g.pose(hands([0.9, 0]), 1);
+  assert.deepEqual(g.take(), ['near0']);
+  g.pose(hands([0.3, 0]), 1);
+  g.pose(hands([0.6, 0]), 1);
   assert.deepEqual(g.take(), [], 'not let go yet');
-  g.pose(hands(0.1), 1);
-  g.pose({near: 0.6, raised: 0.7}, 1);
+  g.pose(hands([0.6, 0.7]), 1);
+  assert.deepEqual(g.take(), ['near1'], 'the other hand, while the first is held');
+  g.pose(hands([0.1, 0.7]), 1);
+  g.pose(hands([0.6, 0.7], [0, 0.7]), 1);
+  assert.deepEqual(g.take(), ['near0', 'raised1']);
+  g.pose(null, 1);
+  g.pose(hands([0.6, 0.7]), 1);
+  assert.deepEqual(g.take(), ['near0', 'near1'], 'out of sight lets go');
   g.fingers(0.9);
-  assert.deepEqual(g.take(), ['near', 'raised', 'spread']);
+  assert.equal(g.target.spread, 0.9);
   g.fingers(null);
   assert.equal(g.target.spread, REST.spread, 'no hand in sight');
   for (let i = 0; i < 40; i++) g.face(0.4);

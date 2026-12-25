@@ -8,9 +8,12 @@
 // looking down), and looking down is too slow to.
 //
 // A blink is judged on the two eyes' mean fall: their noise averages out,
-// and light blinks stay apart from glances and head turns. A wink is
-// the gap between them, one eye falling while the other keeps still, and is
-// held a frame to see whether the other follows after all.
+// and light blinks stay apart from glances and head turns. It is a blink at
+// once when the two falls are alike (sureFall). A wink is the gap between
+// them: one eye falling while the other keeps still, or narrows along with
+// it, as most people's does. Any close whose falls are not alike is held a
+// frame: a blink if the other eye has then fallen followFall of the
+// first's, else a wink.
 //
 //   const blinks = new BlinkDetector();
 //   for (const e of blinks.push(tCapture, {left, right})) ...   // null: no face
@@ -24,6 +27,8 @@ export const BLINK_DEFAULTS = {
   blinkFall: 0.18,    // a blink: the eyes' mean fall is at least this...
   winkGap: 0.2,       // a wink: one eye falls at least this much more than the other...
   pairFall: 0.4,      // ...whose fall is less than this share of its
+  sureFall: 0.75,      // a blink at once: the eyes' falls are this alike; less alike, it is held a frame,
+  followFall: 0.65,   // and is a blink if the other eye's fall is then this share of the first's, else a wink
   closeLevel: 0.92,   // a closing eye is below this many baselines
   jitterK: 5,         // and falls by at least this many jitter sds
   openRise: 0.15,     // reopening rises this far above the window's mean (baselines),
@@ -78,15 +83,21 @@ export class BlinkDetector {
     if (p) {
       // Last frame's lone close: a blink if the other eye has followed, else a wink
       const mine = this.eyes[p.side], other = this.eyes[p.side === 'left' ? 'right' : 'left'];
-      const followed = !other.closed && other.fall >= o.pairFall * Math.max(mine.fall, p.fall);
+      const followed = !other.closed && other.fall >= o.followFall * Math.max(mine.fall, p.fall);
       if (followed) this.close(other, t);
       this.emitClose(out, followed ? SIDES : [p.side], p.t);
     } else if (!left.closed && !right.closed) {
       const [less, more] = left.fall < right.fall ? [left, right] : [right, left];
       const paired = less.fall >= o.pairFall * more.fall;
       if (paired && left.ready && right.ready && (left.fall + right.fall) / 2 >= Math.max(o.blinkFall, (left.noise + right.noise) / 2)) {
-        for (const e of [left, right]) this.close(e, t);
-        this.emitClose(out, SIDES, t);
+        if (less.fall >= o.sureFall * more.fall) {
+          for (const e of [left, right]) this.close(e, t);
+          this.emitClose(out, SIDES, t);
+        } else {
+          // Both fall, one less: a blink, or a wink the other eye narrows with. The next frame tells
+          this.close(more, t);
+          this.pending = {side: more === left ? 'left' : 'right', t, fall: more.fall};
+        }
       } else if (!paired && more.ready && more.fall - Math.max(0, less.fall) >= Math.max(o.winkGap, more.noise)) {
         this.close(more, t);
         this.pending = {side: more === left ? 'left' : 'right', t, fall: more.fall};

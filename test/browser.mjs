@@ -79,7 +79,8 @@ const checks = [
   ['no kick played late', result.perf.late === 0, `${result.perf.late}`],
 ];
 // A blink or wink every 3 s from 4 s into the 15 s loop
-const nBlinks = (result.rows.BLINKS?.match(/\d+/g) ?? []).map(Number).reduce((a, b) => a + b, 0);
+// The counts, before the eyes' openness
+const nBlinks = (result.rows.BLINKS?.split('EYES OPEN')[0].match(/\d+/g) ?? []).map(Number).reduce((a, b) => a + b, 0);
 if (VARIANT === 'blink') checks.push(['blinks and winks heard', nBlinks >= Math.floor(seconds / 4), result.rows.BLINKS]);
 else checks.push(['no blinks on a face that does not blink', nBlinks === 0, result.rows.BLINKS]);
 // The synthetic face's mouth never moves

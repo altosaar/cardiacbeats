@@ -44,7 +44,6 @@ export class View {
     this.frame = {w: 4, h: 3};   // the camera's shape
     this.anchors = null;         // where the eyes, brows and mouth are, in grid cells
     this.handsAt = [];           // where the hands are
-    this.fingersAt = null;       // the palm of the hand with its fingers widest
     this.mouthOpen = 0;
     this.mouthSince = -Infinity; // when the mouth last opened
     const help = $('help'), info = $('info');
@@ -117,24 +116,20 @@ export class View {
 
   // The pose worker's hands, [{x, y} | null, ...] (normalized), or null
   hands(hands) {
-    this.handsAt = (hands ?? []).filter(Boolean).map(p => this.cell(p));
-  }
-
-  // The hand worker's palm (normalized) of the hand with its fingers widest, or null
-  fingers(at) {
-    this.fingersAt = at && this.cell(at);
+    this.handsAt = (hands ?? []).map(p => p && this.cell(p));
   }
 
   // Something happened: its sprites, where it happened. kind: 'tear'
-  // (which: 'left', 'right' or 'both'), 'browUp', 'frown', 'near',
-  // 'raised', 'spread', 'lean', 'motion', 'still'
+  // (which: 'left', 'right' or 'both'), 'browUp', 'frown', 'near' and
+  // 'raised' (which: the pose's hand, 0 or 1), 'spread' (which: the palm
+  // {x, y}, normalized), 'lean', 'motion', 'still'
   react(kind, now, which = 'both') {
     const add = (k, p) => this.sprites.add(k, p.x, p.y, now), a = this.anchors;
     const sides = which === 'both' ? ['left', 'right'] : [which];
     if (kind === 'tear' && a) sides.forEach(side => add('tear', a.eyes[side]));
     else if ((kind === 'browUp' || kind === 'frown') && a) sides.forEach(side => add(kind, a.brows[side]));
-    else if (kind === 'near' || kind === 'raised') this.handsAt.forEach(p => add(kind, p));
-    else if (kind === 'spread' && this.fingersAt) ['spreadLeft', 'spreadRight'].forEach(k => add(k, this.fingersAt));
+    else if (kind === 'near' || kind === 'raised') { if (this.handsAt[which]) add(kind, this.handsAt[which]); }
+    else if (kind === 'spread') ['spreadLeft', 'spreadRight'].forEach(k => add(k, this.cell(which)));
     else if (kind === 'lean') [[2, 2], [GRID.w - 3, 2], [2, GRID.h - 3], [GRID.w - 3, GRID.h - 3]].forEach(([x, y], i) => add(`corner${'ABCD'[i]}`, {x, y}));
     else if (kind === 'motion') for (let i = 0; i < 10; i++) add('speck', {x: GRID.w * Math.random(), y: GRID.h * Math.random()});
     else if (kind === 'still') for (let i = 0; i < 12; i++) add('mote', {x: GRID.w * (i + Math.random()) / 12, y: GRID.h - 4 - 20 * Math.random()});

@@ -200,11 +200,29 @@ test('hands: two hands followed by where they are, whatever order they come in; 
     const both = [hand(0.25 + 0.00001 * t, gap(t)), hand(0.75, 0.2)], seen = k % 20 === 7 ? [both[1]] : k % 2 ? both : both.reverse();
     const out = hands.push(t, seen, seen, 4 / 3);
     found.push(...out.pinches);
-    assert.ok(out.spread !== null && out.at.x > 0);
+    assert.ok(out.spread !== null);
   }
   assert.equal(found.length, 6);
   assert.ok(found.every(p => Math.abs(p.x - 0.27) < 0.05), 'at the pinching hand');
-  assert.deepEqual(hands.push(6000, [], [], 4 / 3), {touches: [], pinches: [], spread: null, at: null, gap: null});
+  assert.deepEqual(hands.push(6000, [], [], 4 / 3), {touches: [], pinches: [], spreads: [], spread: null, gap: null});
+});
+
+test('hands: the fingers of each hand go apart on their own', () => {
+  // A hand at wrist x, palm 0.2 high, its four fingertips `gap` palm sizes apart
+  const hand = (x, gap) => {
+    const lm = Array.from({length: 21}, () => ({x, y: 0.5, z: 0}));
+    lm[0] = {x, y: 0.7, z: 0};
+    [8, 12, 16, 20].forEach((tip, i) => { lm[tip] = {x: x + i * gap * 0.2, y: 0.3, z: 0}; });
+    lm[4] = {x: x - 0.2, y: 0.4, z: 0};
+    return lm;
+  };
+  const hands = new Hands(), at = [];
+  // Both together; left spreads; right spreads while left is held; left closes and spreads again
+  [[0.2, 0.2], [0.5, 0.2], [0.5, 0.2], [0.5, 0.5], [0.5, 0.5], [0.2, 0.5], [0.5, 0.5]].forEach(([l, r], k) => {
+    const both = [hand(0.2, l), hand(0.7, r)], out = hands.push(k * 33, both, both, 4 / 3);
+    at.push(out.spreads.map(p => p.x < 0.5 ? 'left' : 'right').join());
+  });
+  assert.deepEqual(at, ['', 'left', '', 'right', '', '', 'left']);
 });
 
 test('calibration: 8 pinches that agree set the offset; scattered ones do not', () => {

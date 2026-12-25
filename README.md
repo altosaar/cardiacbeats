@@ -304,8 +304,12 @@ scatter is signal quality.
 The face landmarker's blendshape scores (0.5 ms a frame more) give each
 eye's openness, unsmoothed, every frame. `blinks.js` measures how much of
 its openness of the last 100 ms an eye has lost: the onset of the blink. A
-blink is judged on both eyes' mean, a wink on one eye closing while the
-other keeps still (held one frame to be sure). Looking down is too slow to
+blink is judged on both eyes' mean, and rings at once when the two eyes
+fall alike (the lesser fall at least 0.75 of the greater). A wink is one eye
+closing while the other keeps still or narrows along with it, as most
+people's does: a close whose falls are not alike is held one frame, and is
+a blink if the other eye has then fallen 0.65 of the first's, else a wink
+(before, an eye that narrowed 0.4 as far made it a blink). Looking down is too slow to
 fire. A blink rings a bell at once; a wink rings a lower or higher chord
 tone on its own side.
 
@@ -319,7 +323,9 @@ from the frames; unclear cases are left out:
 | Eye aspect ratio | 184 | 10 | 1 |
 | Blendshapes, both eyes together | 185 | 3 | 0 |
 
-Real winks are tested on synthetic traces only: nobody winks in PURE.
+Real winks are tested on synthetic traces only: nobody winks in PURE. The
+table is from before the held frame for uneven closes, and has not been
+run again.
 
 Eyebrows are measured against your own resting face, learned in the first
 seconds (the scores rest anywhere from 0 to 0.8, by person). A blink drags
@@ -355,6 +361,10 @@ three notes climb the chord into the first kick.
 | Moving | Chords every 2 beats instead of 8, a denser arpeggio, more detuning |
 | Heart speeding up, slowing | The key moves up or down by fifths; brighter or darker, the hall longer as it slows |
 | Stillness after moving | Tension built over about 12 s lets go: the harmony comes home, the hall opens, bells rise |
+
+Each hand answers on its own: a second hand by the head, raised, or with
+its fingers going apart gets its own notes and its own sprites while the
+first is held, as each hand's pinches do.
 
 Each of these also answers the moment it begins: the gesture's own short
 figure from the chord (two bright notes for hands by the head, a run to
@@ -468,7 +478,7 @@ area resize within 1e-6 of cv2, and 120 steps on the vendored ONNX Runtime
 Web within 1e-3 relative of ONNX Runtime in Python, at fixed and at
 jittered frame intervals. The beat filter and fusion
 run on the simulated heart, including a poor stream; the blink detector runs on
-seven seeded eye traces (blinks, winks, looking down, glasses, 15 Hz, a
+eight seeded eye traces (blinks, winks, winks the other eye narrows with, looking down, glasses, 15 Hz, a
 lost face, blendshape scores). `browser.mjs` runs the page on Chrome's
 fake camera and checks the HR, the kicks, the model time (about 8–12 ms
 per frame on an M1 Max, headless), the pulse map, that the hand worker runs and, on the blink variant, the blinks and

@@ -152,8 +152,12 @@ function startHands() {
     if (data.seen) handSeenAt = lastHand;
     gestures.fingers(data.spread);
     pinchGapNow = data.gap;
-    view.fingers(data.at);
-    react(performance.now());
+    // Each hand whose fingers go apart: its notes, and its sprites on that hand
+    for (const p of data.spreads) {
+      const now = performance.now();
+      sound?.play(conductor.gesture('spread', now), true);
+      view.react('spread', now, p);
+    }
     perf.handMs = data.ms;
     // A pinch begins: at once a crash where the hand is on the picture, and a pop with the count it will have
     for (const p of data.touches) {
@@ -206,9 +210,11 @@ faceWorker.addEventListener('message', ({data}) => {
 // A gesture begins: its notes and its sprites, as its worker's answer
 // arrives, not a display frame later
 function react(now) {
-  for (const kind of gestures.take()) {
+  for (const name of gestures.take()) {
+    // A hand's own: 'near0', 'raised1'
+    const hand = /\d$/.test(name) ? Number(name.at(-1)) : undefined, kind = name.replace(/\d$/, '');
     sound?.play(kind === 'brow' ? conductor.flash(now) : conductor.gesture(kind, now), true);
-    view.react(kind === 'brow' ? 'browUp' : kind, now);
+    view.react(kind === 'brow' ? 'browUp' : kind, now, hand);
   }
 }
 
@@ -296,7 +302,7 @@ function rows(now) {
     ['TAPS', t.n ? `${t.n}   TAP - KICK ${signed(t.mean)} ± ${f0(t.sd)} MS   TAP RATE ${f1(t.bpm)} BPM` : 'TAP ON EACH PULSE YOU FEEL'],
     ['PINCH SYNC', `KICKS ${signed(calibration.offset)} MS FROM THE BEAT   ${calibration.run.length} PINCHES IN THIS RUN   THUMB TO INDEX ${pinchGapNow === null ? 'NO HAND' : `${pinchGapNow.toFixed(2)} PALMS`}`],
     ['TIMING', `FACE ${f1(perf.faceMs)} MS/FRAME   MODEL ${f1(perf.modelMs)} MS/FRAME   POSE ${f1(perf.poseMs)} MS   HAND ${f1(perf.handMs)} MS   FRAMES DROPPED ${perf.dropped}/${perf.frames}   CAPTURE TO FACE ${f0(perf.lag.face)} MS   KICKS LATE ${perf.late}`],
-    ['BLINKS', `${blinkCount.both} BLINKS   ${blinkCount.left} LEFT WINKS   ${blinkCount.right} RIGHT WINKS`],
+    ['BLINKS', `${blinkCount.both} BLINKS   ${blinkCount.left} LEFT WINKS   ${blinkCount.right} RIGHT WINKS   EYES OPEN: LEFT ${f0(100 * blinks.state().left.n)} %   RIGHT ${f0(100 * blinks.state().right.n)} %`],
     ['BROWS', `${g.brow > 0.15 ? 'RAISED' : g.brow < -0.15 ? 'FROWN' : 'AT REST'}   ${signed(g.brow * 100)}   ${gestures.flashes} RAISES`],
     ['MOUTH', `FILTER ${f0(mouth.open * 100)} % OPEN`],
     ['HARMONY', h ? `${h.name}   IN ${h.key}   ${conductor.beatsPerChord(g)} BEATS PER CHORD` : '-'],

@@ -6,7 +6,8 @@
 // 30-150 ms and reopens in 150-250 ms (Soukupová & Čech 2016 and the
 // blink literature). Openness is EAR (open about 0.3) unless noted.
 
-export const EYE_TRACES = ['eyes_steady', 'eyes_look_down', 'eyes_winks', 'eyes_glasses', 'eyes_15hz', 'eyes_face_lost', 'shape_steady'];
+export const EYE_TRACES = ['eyes_steady', 'eyes_look_down', 'eyes_winks', 'eyes_glasses', 'eyes_15hz', 'eyes_face_lost', 'shape_steady',
+  'shape_winks_squint'];
 
 const SECONDS = 60;
 
@@ -54,12 +55,14 @@ const SPECS = {
   eyes_15hz: {seed: 15, fps: 15},
   eyes_face_lost: {seed: 16, gaps: [[14000, 15000], [29500, 31000], [45000, 45400]]},
   shape_steady: {seed: 17, score: true},
+  // Winks as most people make them: the other eye narrows along, half as far
+  shape_winks_squint: {seed: 18, score: true, eyes: ['left', 'right', 'both'], squint: 0.5},
 };
 
 export function eyeTrace(name) {
   const s = SPECS[name];
   if (!s) throw new Error(`Unknown eye trace ${name}`);
-  const {seed, fps = 30, open = [0.3, 0.29], noise = 0.006, eyes = ['both'], looks = false, gaps = [], score = false} = s;
+  const {seed, fps = 30, open = [0.3, 0.29], noise = 0.006, eyes = ['both'], looks = false, gaps = [], score = false, squint = 0} = s;
   const rand = mulberry32(seed);
   const period = 1000 / fps;
   const blinks = [], lookDowns = [];
@@ -92,7 +95,10 @@ export function eyeTrace(name) {
     const sample = {};
     ['left', 'right'].forEach((side, j) => {
       let f = look;
-      for (const b of blinks) if (b.eyes === 'both' || b.eyes === side) f = Math.min(f, look * blinkShape(b, rel));
+      for (const b of blinks) {
+        const shape = blinkShape(b, rel);
+        f = Math.min(f, look * (b.eyes === 'both' || b.eyes === side ? shape : 1 - squint * (1 - shape)));
+      }
       if (score) {
         // Blendshape: eyeBlink about 0.1 open, 0.85 closed; openness is 1 - score
         const sc = 0.1 + 0.75 * (1 - f) + 0.03 * gaussian(rand);

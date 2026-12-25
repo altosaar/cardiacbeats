@@ -32,6 +32,5 @@ self.onmessage = async ({data}) => {
   const found = landmarker.detectForVideo(bitmap, t);
   const out = hands.push(t, found.landmarks, found.worldLandmarks, bitmap.width / bitmap.height);
   bitmap.close();
-  // pinches: [{t, x, y}]; spread: 0..1 for the hand with its fingers widest, at its palm; null without a hand
   self.postMessage({type: 'hands', seen: found.landmarks.length > 0, ...out, ms: performance.now() - t0});
 };

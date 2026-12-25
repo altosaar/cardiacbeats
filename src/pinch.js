@@ -29,6 +29,7 @@ const FINGER_TIPS = [8, 12, 16, 20];
 // sizes, from side by side (a finger's width, about 0.2) to splayed
 const SPREAD_FROM = 0.24, SPREAD_TO = 0.5;
 const APART = 0.1;                // palm sizes
+const SPREAD_ON = 0.5, SPREAD_OFF = 0.35;   // a hand's fingers go apart above the one, and may again once under the other
 // Palm sizes: tips that touch read about 0.2, a relaxed open hand 0.5 or more
 const DROP = 0.15, CLOSED = 0.42, RISE = 0.1;
 const STILL = 0.02;               // the gap falling by less than this a frame has stopped
@@ -115,19 +116,21 @@ const SAME_HAND = 0.25;           // of the frame's width: this near a hand of t
 const FORGET_MS = 500;
 
 export class Hands {
-  constructor() { this.hands = []; }  // {x, y, t, detector}
+  constructor() { this.hands = []; }  // {x, y, t, detector, wide}
 
   // One frame at capture time t (ms): each hand's landmarks normalized to
   // the frame (where things are) and, where the model gives them, its world
   // landmarks (the gaps, in 3-D); aspect is the frame's width / height.
   // Returns {touches: [{x, y}] (pinches that began in this frame),
-  // pinches: [{t, x, y}] (the same ones timed, a frame or two later), spread: 0..1 of the hand with its
-  // fingers widest or null without a hand, at: that hand's palm, gap: the
+  // pinches: [{t, x, y}] (the same ones timed, a frame or two later),
+  // spreads: [{x, y}] (the palms of hands whose fingers went apart in this
+  // frame; each hand on its own), spread: 0..1 of the hand with its
+  // fingers widest or null without a hand, gap: the
   // smallest thumb-to-index gap in palm sizes (for the readout) or null}
   push(t, landmarks, worldLandmarks, aspect) {
     this.hands = this.hands.filter(h => t - h.t < FORGET_MS);
-    const free = new Set(this.hands), pinches = [], touches = [];
-    let spread = null, at = null, gap = null;
+    const free = new Set(this.hands), pinches = [], touches = [], spreads = [];
+    let spread = null, gap = null;
     landmarks.forEach((lm, i) => {
       const world = worldLandmarks?.[i] ?? lm, wide = world === lm ? aspect : 1;
       let hand = null, near = SAME_HAND;
@@ -142,8 +145,10 @@ export class Hands {
       if (hand.detector.touch) touches.push(pinchPoint(lm));
       if (pinched !== null) pinches.push({t: pinched, ...pinchPoint(lm)});
       const s = fingerSpread(world, wide);
-      if (spread === null || s > spread) [spread, at] = [s, palmPoint(lm)];
+      if (spread === null || s > spread) spread = s;
+      if (!hand.wide && s > SPREAD_ON) { hand.wide = true; spreads.push(palmPoint(lm)); }
+      else if (s < SPREAD_OFF) hand.wide = false;
     });
-    return {touches, pinches, spread, at, gap};
+    return {touches, pinches, spreads, spread, gap};
   }
 }

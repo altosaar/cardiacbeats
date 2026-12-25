@@ -34,7 +34,7 @@ const BROW_UP = [0.1, 0.4], BROW_DOWN = [0.18, 0.45];   // above rest: where it 
 // A gesture's onset, for an answer at once (conductor.js gesture, the
 // page's sprites): its target, unsmoothed, going over the first value;
 // armed again under the second
-const ONSET = {brow: [0.5, 0.2], near: [0.45, 0.2], raised: [0.45, 0.2], spread: [0.5, 0.35], lean: [0.5, 0.2], motion: [0.5, 0.2], frown: [0.5, 0.2]};
+const ONSET = {brow: [0.5, 0.2], near: [0.45, 0.2], raised: [0.45, 0.2], lean: [0.5, 0.2], motion: [0.5, 0.2], frown: [0.5, 0.2]};
 const BLINK_HOLD_S = 0.4;        // the brows are held this long into a closure: a blink
 
 export const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
@@ -42,8 +42,9 @@ export const ramp = (v, from, to) => clamp((v - from) / (to - from));
 const smooth = u => u * u * (3 - 2 * u);
 const mean = (a, b) => ({x: (a.x + b.x) / 2, y: (a.y + b.y) / 2});
 
-// One pose (33 landmarks, normalized to the frame) → {near, raised,
-// hands: [{x, y} | null, …]} or null without shoulders. aspect: width / height
+// One pose (33 landmarks, normalized to the frame) → {near, raised (the
+// two hands together), each: {near: [left, right], raised: [left, right]}
+// (each hand's own), hands: [{x, y} | null, …]} or null without shoulders. aspect: width / height
 export function poseFeatures(lm, aspect) {
   const p = i => ({x: lm[i].x * aspect, y: lm[i].y});
   const seen = i => (lm[i].visibility ?? 1) >= VISIBLE;
@@ -55,9 +56,12 @@ export function poseFeatures(lm, aspect) {
   const hands = WRISTS.map((w, k) => seen(w) && inFrame(w) ? mean(p(w), p(INDEXES[k])) : null);
   const each = f => hands.map(h => h ? f(h) : 0);
   const both = ([a, b]) => clamp(0.65 * Math.max(a, b) + 0.35 * Math.min(a, b));
+  const near = each(h => smooth(1 - ramp(Math.hypot(h.x - head.x, h.y - head.y) / width, 0.5, 1.05)));
+  const raised = each(h => ramp((line - h.y) / width, 0, 1.3));
   return {
-    near: both(each(h => smooth(1 - ramp(Math.hypot(h.x - head.x, h.y - head.y) / width, 0.5, 1.05)))),
-    raised: both(each(h => ramp((line - h.y) / width, 0, 1.3))),
+    near: both(near),
+    raised: both(raised),
+    each: {near, raised},
     hands: hands.map(h => h && {x: h.x / aspect, y: h.y}),
   };
 }
@@ -74,19 +78,21 @@ export class Gestures {
     this.open = null;            // the last scores with the eyes open
     this.lids = null;            // what closed lids add to the scores
     this.flashes = 0;            // times the eyebrows went up
-    this.ready = Object.fromEntries(Object.keys(ONSET).map(k => [k, true]));
+    this.held = {};              // onsets noted and not let go of yet, by name
     this.onsets = [];            // gestures begun since take()
   }
 
-  // A gesture k at v now: its onset is noted once, until it has let go
-  onset(k, v) {
-    const [on, off] = ONSET[k];
-    if (this.ready[k] && v > on) { this.ready[k] = false; this.onsets.push(k); this.flashes += k === 'brow'; }
-    else if (v < off) this.ready[k] = true;
+  // A gesture k at v now: its onset is noted once, until it has let go.
+  // Each hand's is its own, under the name k + hand (0 or 1)
+  onset(k, v, hand = '') {
+    const [on, off] = ONSET[k], name = k + hand;
+    if (!this.held[name] && v > on) { this.held[name] = true; this.onsets.push(name); this.flashes += k === 'brow'; }
+    else if (v < off) this.held[name] = false;
   }
 
   // The gestures begun since the last call: 'brow' (the eyebrows go up),
-  // 'near', 'raised', 'spread', 'lean', 'motion', 'frown'
+  // 'lean', 'motion', 'frown', and for each hand (0 left, 1 right)
+  // 'near0', 'near1', 'raised0', 'raised1'
   take() {
     const out = this.onsets;
     this.onsets = [];
@@ -125,16 +131,20 @@ export class Gestures {
     this.onset('frown', -this.target.brow);
   }
 
-  // One result of the hand worker: how far the fingers are spread, 0..1,
-  // or null without a hand in sight
+  // One result of the hand worker: how far the fingers are spread, 0..1
+  // (the widest hand), or null without a hand in sight. Each hand's onset
+  // is pinch.js Hands'
   fingers(spread) {
-    this.onset('spread', this.target.spread = spread ?? REST.spread);
+    this.target.spread = spread ?? REST.spread;
   }
 
   // One result of the pose worker: features or null, diff = mean grey-level
   // change since its last frame
   pose(features, diff) {
-    for (const k of ['near', 'raised']) this.onset(k, this.target[k] = features ? features[k] : REST[k]);
+    for (const k of ['near', 'raised']) {
+      this.target[k] = features ? features[k] : REST[k];
+      for (const hand of [0, 1]) this.onset(k, features?.each[k][hand] ?? 0, hand);
+    }
     if (!Number.isFinite(diff)) return;
     this.floor ??= diff;
     this.floor = diff < this.floor ? diff : this.floor + (diff - this.floor) / (MOTION_FLOOR_S * 12);
