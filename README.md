@@ -90,8 +90,12 @@ the corner says they are too uneven.
 The offset (at most ± 300 ms) is kept in `localStorage`; CLEAR THE PINCH CHANGE
 clears it. A pinch is found by the shape of the gap between the two tips
 over time, measured in 3-D (the hand model's world landmarks) in palm
-sizes: it falls by at least 0.15 within 0.45 s, to under 0.42, and stops
-falling; the next pinch needs it to rise by 0.1 first. So small pinches
+sizes: it falls by at least 0.1 within 0.45 s, to under 0.42, and stops
+falling; the next pinch needs it to rise by 0.07 first. In simulation every
+pinch counts once at 2 to 6 a second, the tips opening to 0.35 or more
+(0.3 or less is missed in part; a still hand whose reading jitters by 0.02
+at 0.3 gives a false one every few seconds, which the index-finger rule
+below is there for). So small pinches
 count, however far the hand opens between them, and however it is turned.
 The pinch is timed halfway between the last two falling frames (within
 17 ms); the crash and the pop do not wait for that, and go as soon as the

@@ -135,6 +135,23 @@ test('pinch: each one is told once as it begins, on its frame or up to three bef
   }
 });
 
+test('pinch: in rapid succession, small or wide, each counts once', () => {
+  // The tips meet at 0.2 for 35 % of each cycle and open to `open`, f times a second, for 10 s
+  for (const open of [0.35, 0.5, 0.7]) {
+    for (const f of [2, 3, 4, 5, 6]) {
+      const d = new PinchDetector(), randn = rng(f);
+      let n = 0, touches = 0;
+      for (let t = 0; t < 10000; t += 1000 / 30) {
+        const u = (t * f / 1000) % 1, gap = u < 0.35 ? 0.2 : 0.2 + (open - 0.2) * Math.sin(Math.PI * (u - 0.35) / 0.65);
+        n += d.push(t + 3 * randn(), gap + 0.01 * randn()) !== null;
+        touches += d.touch;
+      }
+      assert.ok(n >= 10 * f - 1 && n <= 10 * f, `open ${open}, ${f} a second: ${n} of ${10 * f}`);
+      assert.ok(touches >= n && touches <= n + 1, `${touches} touches for ${n}`);
+    }
+  }
+});
+
 test('pinch: a closed hand, a jittering open hand and a slowly closing one that never meets do not pinch', () => {
   assert.deepEqual(pinches(() => 0.2, {noise: 0.01}), []);
   assert.deepEqual(pinches(() => 0.6, {noise: 0.02}), []);
@@ -175,7 +192,7 @@ test('fingers apart: from side by side to a splayed hand, whatever the thumb doe
   assert.equal(indexPinch(neck), false);
 });
 
-test('pinch: only with the index finger at the thumb, when it meets and the frame before', () => {
+test('pinch: only with the index finger at the thumb', () => {
   const run = index => {
     const d = new PinchDetector(), gap = pinching(0.7, 0.2);
     let n = 0, touches = 0;

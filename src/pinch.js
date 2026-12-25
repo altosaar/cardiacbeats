@@ -17,7 +17,7 @@
 // offset, follows. The next pinch needs the gap
 // to rise by RISE first. It is the thumb and the index finger only: the
 // thumb's tip must be nearer the index tip than any other fingertip by
-// APART, which a thumb on the middle finger, a fist, and the hand on the
+// APART on the frame the tips meet, which a thumb on the middle finger, a fist, and the hand on the
 // neck (its fingers side by side) are not. Pure module.
 //
 // SPDX-License-Identifier: GPL-3.0-only
@@ -31,7 +31,7 @@ const SPREAD_FROM = 0.24, SPREAD_TO = 0.5;
 const APART = 0.1;                // palm sizes
 const SPREAD_ON = 0.5, SPREAD_OFF = 0.35;   // a hand's fingers go apart above the one, and may again once under the other
 // Palm sizes: tips that touch read about 0.2, a relaxed open hand 0.5 or more
-const DROP = 0.15, CLOSED = 0.42, RISE = 0.1;
+const DROP = 0.1, CLOSED = 0.42, RISE = 0.07;
 const STILL = 0.02;               // the gap falling by less than this a frame has stopped
 const FALL_MS = 450;
 const MAX_GAP_MS = 500;           // a hand unseen this long starts over
@@ -95,13 +95,14 @@ export class PinchDetector {
       if (gap > this.low + RISE) [this.armed, this.touched, this.recent] = [true, false, [this.prev]];
       return null;
     }
+    // The widest gap of the frames before this one: a fall comes from there
+    while (this.recent.length && t - this.recent[0].t > FALL_MS) this.recent.shift();
+    const high = Math.max(0, ...this.recent.map(f => f.gap));
     this.recent.push(this.prev);
-    while (t - this.recent[0].t > FALL_MS) this.recent.shift();
-    const high = Math.max(...this.recent.map(f => f.gap));
     // Closed after a fall from high enough: a pinch has begun
     if (!this.touched && index && gap <= CLOSED && high - gap >= DROP) this.touch = this.touched = true;
     // The tips have met: p is the floor of a fall that began high enough
-    if (!p || !p.index || !index || gap < p.gap - STILL || p.gap > CLOSED || high - p.gap < DROP) return null;
+    if (!p || !p.index || gap < p.gap - STILL || p.gap > CLOSED || high - p.gap < DROP) return null;
     this.touch = !this.touched;
     this.armed = false;
     this.low = Math.min(p.gap, gap);

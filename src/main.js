@@ -75,11 +75,12 @@ const gestures = new Gestures(), conductor = new Conductor();
 // lag: from a frame's capture to the callback that brings it (camera), to its posting to the workers (post), and
 // to the face worker's answer (face), ms, smoothed
 const perf = {faceMs: NaN, modelMs: NaN, poseMs: NaN, handMs: NaN, late: 0, frames: 0, dropped: 0, modelErrors: 0,
-  lag: {camera: 0, post: 0, face: 0}};
+  lag: {camera: 0, post: 0, face: 0}, handEvery: 0};
 const lagged = (k, t) => { perf.lag[k] += 0.05 * (performance.now() - t - perf.lag[k]); };
 let started = false, exposure = '-', clock = '-', sound = null, camera = null;
 let faceBusy = false, lastReadout = 0, lastTimbre = 0;
 let poseWorker = null, poseReady = false, poseBusy = false, lastPose = -Infinity, sure = 0;
+let handAt = 0;                  // capture time of the hand worker's last frame
 let pinchGapNow = null;          // thumb to index, in palm sizes, for the readout
 let handWorker = null, handReady = false, handBusy = false, handSeenAt = -Infinity, lastHand = -Infinity;
 
@@ -159,6 +160,8 @@ function startHands() {
       view.react('spread', now, p);
     }
     perf.handMs = data.ms;
+    perf.handEvery += 0.1 * (Math.min(1000, lastHand - handAt) - perf.handEvery);
+    handAt = lastHand;
     // A pinch begins: at once a crash where the hand is on the picture, and a pop with the count it will have
     for (const p of data.touches) {
       const now = performance.now();
@@ -301,7 +304,7 @@ function rows(now) {
     ['BEAT SD', `WINDOW EDGE ${f0(s.sdModel)} MS (${s.nModel})   STREAM ${f0(s.sdStream)} MS (${s.nStream})   STREAM OFFSET ${signed(s.streamOffset)} MS`],
     ['TAPS', t.n ? `${t.n}   TAP - KICK ${signed(t.mean)} ± ${f0(t.sd)} MS   TAP RATE ${f1(t.bpm)} BPM` : 'TAP ON EACH PULSE YOU FEEL'],
     ['PINCH SYNC', `KICKS ${signed(calibration.offset)} MS FROM THE BEAT   ${calibration.run.length} PINCHES IN THIS RUN   THUMB TO INDEX ${pinchGapNow === null ? 'NO HAND' : `${pinchGapNow.toFixed(2)} PALMS`}`],
-    ['TIMING', `FACE ${f1(perf.faceMs)} MS/FRAME   MODEL ${f1(perf.modelMs)} MS/FRAME   POSE ${f1(perf.poseMs)} MS   HAND ${f1(perf.handMs)} MS   FRAMES DROPPED ${perf.dropped}/${perf.frames}   CAPTURE TO FACE ${f0(perf.lag.face)} MS   KICKS LATE ${perf.late}`],
+    ['TIMING', `FACE ${f1(perf.faceMs)} MS/FRAME   MODEL ${f1(perf.modelMs)} MS/FRAME   POSE ${f1(perf.poseMs)} MS   HAND ${f1(perf.handMs)} MS, EVERY ${f0(perf.handEvery)} MS   FRAMES DROPPED ${perf.dropped}/${perf.frames}   CAPTURE TO FACE ${f0(perf.lag.face)} MS   KICKS LATE ${perf.late}`],
     ['BLINKS', `${blinkCount.both} BLINKS   ${blinkCount.left} LEFT WINKS   ${blinkCount.right} RIGHT WINKS   EYES OPEN: LEFT ${f0(100 * blinks.state().left.n)} %   RIGHT ${f0(100 * blinks.state().right.n)} %`],
     ['BROWS', `${g.brow > 0.15 ? 'RAISED' : g.brow < -0.15 ? 'FROWN' : 'AT REST'}   ${signed(g.brow * 100)}   ${gestures.flashes} RAISES`],
     ['MOUTH', `FILTER ${f0(mouth.open * 100)} % OPEN`],
