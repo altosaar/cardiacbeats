@@ -1,5 +1,6 @@
 #!/bin/sh
-# Every push of main deploys HEAD to cardiacbeats.pages.dev (npm run deploy,
+# Every push of main deploys HEAD to cardiacbeats.jaan.io and
+# cardiacbeats.pages.dev, one Pages deployment behind both (npm run deploy,
 # with this machine's wrangler login), after the Node tests: a push that
 # fails them is neither pushed nor deployed. A failed deploy does not hold
 # the push back. Enable once per clone: git config core.hooksPath .githooks

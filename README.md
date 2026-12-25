@@ -38,13 +38,20 @@ picture's corners close in as you lean in, dust drifts when you move and
 motes rise when you are still again, and each pinch pops with its count. The question mark opens everything else over
 them: what each movement does to the sound, the buttons, the timeline, the
 readout, the log and the link to the source. Desktop Chrome or
-Edge. Deployed at <https://cardiacbeats.pages.dev/> (Cloudflare Pages):
+Edge. Deployed at <https://cardiacbeats.jaan.io/> (also
+<https://cardiacbeats.pages.dev/>; Cloudflare Pages, one deployment behind
+both):
 `npm run deploy` uploads the committed files of `HEAD` (`git archive`), and
 `_headers` sets the cross-origin isolation headers that the local server
 also sets (ONNX Runtime needs them for threads). It needs
 `npx wrangler login` once. With `git config core.hooksPath .githooks`
 (once per clone), every push of `main` runs the Node tests and then deploys
 (`.githooks/pre-push`).
+
+Outside this repo: `cardiacbeats.jaan.io` is a custom domain on the
+`cardiacbeats` Pages project, added through the Pages API (Wrangler has no
+domains command), with a proxied CNAME `cardiacbeats` →
+`cardiacbeats.pages.dev` in the `jaan.io` zone.
 
 It started as a copy of [heartbeat-js](https://github.com/prouast/heartbeat-js)
 by Philipp Rouast; see [Previous architecture](#previous-architecture) for
