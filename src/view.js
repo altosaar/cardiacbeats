@@ -156,19 +156,19 @@ export class View {
 
   // Timeline, now at the right minus AHEAD_MS. Waves: [[t, y], ...];
   // marks: arrays of times
-  timeline(now, {model = [], stream = [], kicks = [], taps = [], modelPeaks = [], streamBeats = []}) {
+  timeline(now, {model = [], kicks = [], taps = [], modelPeaks = []}) {
     const {ctx, w, h} = fit(this.strip);
     ctx.clearRect(0, 0, w, h);
-    const labels = ['WINDOW', 'STREAM', 'KICK', 'TAP'];
+    const labels = ['PULSE', 'KICK', 'TAP'];
     ctx.fillStyle = ctx.strokeStyle = FG;
     ctx.font = getComputedStyle(this.strip).font;
     ctx.textBaseline = 'middle';
-    const rowH = h / 4, x0 = Math.max(LABEL_W, 16 + Math.max(...labels.map(l => ctx.measureText(l).width)));
+    const rowH = h / labels.length, x0 = Math.max(LABEL_W, 16 + Math.max(...labels.map(l => ctx.measureText(l).width)));
     const x = t => x0 + (t - (now - PAST_MS)) / (PAST_MS + AHEAD_MS) * (w - x0);
     labels.forEach((label, i) => ctx.fillText(label, 8, (i + 0.5) * rowH));
     ctx.lineWidth = 1;
     ctx.beginPath();
-    for (let i = 1; i < 4; i++) { ctx.moveTo(0, i * rowH); ctx.lineTo(w, i * rowH); }
+    for (let i = 1; i < labels.length; i++) { ctx.moveTo(0, i * rowH); ctx.lineTo(w, i * rowH); }
     ctx.moveTo(x0, 0); ctx.lineTo(x0, h);
     ctx.stroke();
 
@@ -184,15 +184,14 @@ export class View {
       for (const t of marks) if (t >= now - PAST_MS) ctx.fillRect(x(t) - 3, row * rowH + 4, 6, 6);
     };
     wave(model, 0, modelPeaks);
-    wave(stream, 1, streamBeats);
     const ticks = (times, row) => {
       for (const t of times) {
         if (t < now - PAST_MS) continue;
         ctx.fillRect(x(t) - 2, row * rowH + 6, 4, rowH - 12);
       }
     };
-    ticks(kicks, 2);
-    ticks(taps, 3);
+    ticks(kicks, 1);
+    ticks(taps, 2);
     // Now
     ctx.setLineDash([6, 6]);
     ctx.beginPath();

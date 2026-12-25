@@ -3,8 +3,8 @@
 // Golden vectors: the signal path from the BeatFormer repo
 // (export/golden_synthetic.json, spec §5), ME-rPPG's crop and output from
 // cv2 and ONNX Runtime (golden_merppg.json, tools/golden-merppg.py); the
-// 30 Hz window; and the fusion on a simulated heart whose rate climbs while
-// the window and the stream report its beats.
+// 30 Hz window; and the windows' beats on a simulated heart whose rate
+// climbs.
 
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
@@ -15,7 +15,6 @@ import {createMerppg} from '../src/merppg.js';
 import {SampleWindow, LENGTH} from '../src/window.js';
 import {TapScore} from '../src/taps.js';
 import {createBeatFilter} from '../src/beatfilter.js';
-import {createFusion} from '../src/fusion.js';
 import {simulate, rng} from './sim.js';
 
 const root = new URL('../', import.meta.url);
@@ -186,47 +185,27 @@ test('beat filter: keeps ticking through 20 s without beats, its sd growing', ()
   assert.ok(filter.state(30000).sigmaPhaseMs > filter.state(9000).sigmaPhaseMs);
 });
 
-test('fusion: stream beats alone start the kicks, before any window', () => {
-  const filter = createBeatFilter(), fusion = createFusion(filter), ticks = [];
-  let next = 0;
-  for (let now = 0; now < 8000; now += 1000 / 60) {
-    if (now >= next + 200) { fusion.onStreamBeat({tPeak: next}); next += 800; }
-    for (const tick of filter.advance(now)) ticks.push(tick.tPlay);
-  }
-  assert.ok(ticks.length >= 5 && ticks[0] < 4000, `${ticks.length} kicks, first at ${ticks[0]}`);
-});
-
 // The simulated heart's sources are guesses (sim.js); these bounds, set from
 // seeds 1–3 with some margin, catch regressions; the carotid test measures
 // the real thing
-test('fusion on a simulated heart: kicks land on the beats while the rate climbs', () => {
+test('window beats on a simulated heart: kicks land on the beats while the rate climbs', () => {
   for (const seed of [1, 2, 3]) {
     const r = simulate(seed);
     console.log(`seed ${seed}: kick − beat ${r.mean.toFixed(1)} ± ${r.sd.toFixed(1)} ms over ${r.n} kicks ` +
-      `(ramp ${r.ramp.mean.toFixed(0)} ± ${r.ramp.sd.toFixed(0)}); sd window edge ${r.stats.sdModel.toFixed(0)} ms, ` +
-      `stream ${r.stats.sdStream.toFixed(0)} ms, stream offset ${r.stats.streamOffset.toFixed(0)} ms`);
+      `(ramp ${r.ramp.mean.toFixed(0)} ± ${r.ramp.sd.toFixed(0)}), ${(100 * r.missed).toFixed(0)} % of beats without a kick; ` +
+      `sd of the newest beats ${r.stats.sdEdge.toFixed(0)} ms`);
     assert.ok(Math.abs(r.mean) < 20, `mean ${r.mean}`);
     assert.ok(r.sd < 65, `sd ${r.sd}`);
-    assert.ok(Math.abs(r.stats.streamOffset - 50) < 15, `offset ${r.stats.streamOffset}`);
-    assert.ok(Math.abs(r.stats.sdModel - 25) < 10 && Math.abs(r.stats.sdStream - 45) < 22, 'learned sds');
+    assert.ok(r.missed < 0.1, `${(100 * r.missed).toFixed(0)} % of beats without a kick`);
+    assert.ok(Math.abs(r.stats.sdEdge - 25) < 10, 'learned sd');
   }
 });
 
-// A webcam session showed long gaps in the kicks: a noisy stream (then
-// POS) with spurious peaks poisoned the filter and the scheduler skipped
-// beats when the estimate jumped. Before the fixes these missed 9–92 % of
-// beats. A weak window (below the gate) turns the stream off; so does a
-// stream whose beats stop matching a good window's (40 % spurious peaks:
-// 11–23 % of beats missed while it was used). A noisy stream stays on
-test('fusion on a simulated heart with a poor stream: no gaps in the kicks', () => {
-  for (const [name, o, on] of [['noisy stream', {streamSdMs: 80}, true],
-    ['spurious peaks, weak window', {streamSdMs: 80, streamFalse: 0.4, windowSnrDb: 0}, false],
-    ['spurious peaks, good window', {streamSdMs: 80, streamFalse: 0.4}, false]]) {
-    for (const seed of [1, 2, 3]) {
-      const r = simulate(seed, o);
-      assert.equal(r.stats.streamUsable, on, `${name}, seed ${seed}: stream ${on ? 'off' : 'on'} (match ${r.stats.streamMatch.toFixed(2)})`);
-      assert.ok(r.missed < 0.1, `${name}, seed ${seed}: ${(100 * r.missed).toFixed(0)} % of beats without a kick`);
-      assert.ok(r.sd < 90, `${name}, seed ${seed}: sd ${r.sd.toFixed(0)}`);
-    }
+// Windows below the gate count less (3× the sd), and the kicks go on
+test('window beats on a simulated heart, every window below the gate: no gaps in the kicks', () => {
+  for (const seed of [1, 2, 3]) {
+    const r = simulate(seed, {windowSnrDb: 0});
+    assert.ok(r.missed < 0.1, `seed ${seed}: ${(100 * r.missed).toFixed(0)} % of beats without a kick`);
+    assert.ok(r.sd < 90, `seed ${seed}: sd ${r.sd.toFixed(0)}`);
   }
 });

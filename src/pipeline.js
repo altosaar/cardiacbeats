@@ -4,8 +4,8 @@
 //
 //   sample() per camera frame, with ME-rPPG's output for it (model-worker)
 //     ─► window.js (30 Hz grid, last 300 samples)
-//     ├─ every grid sample ─► beats.js ─► fusion: a stream beat
-//     └─ every 1 s once full: the window ─► signal.js ─► fusion: window
+//     └─ every 1 s once full: the window ─► signal.js ─► beats.js: its
+//        beats, for the filter
 //   advance() per display frame ─► beatfilter.js ─► ticks (kicks), each
 //     played the calibration's offset from the filter's beat (taps.js).
 //     The first kick waits for the first window that passes the gate;
@@ -16,11 +16,10 @@
 //
 // SPDX-License-Identifier: GPL-3.0-only
 
-import {BeatDetector} from './beats.js';
 import {SampleWindow} from './window.js';
 import {FS, analyse} from './signal.js';
 import {createBeatFilter} from './beatfilter.js';
-import {createFusion} from './fusion.js';
+import {createBeats} from './beats.js';
 import {TapScore, Calibration} from './taps.js';
 
 const UPDATE_MS = 1000;
@@ -36,11 +35,10 @@ export class Pipeline {
   constructor({record = false, filter: filterOptions = {}, offset = 0} = {}) {
     this.win = new SampleWindow();
     this.filter = createBeatFilter(filterOptions);
-    this.fusion = createFusion(this.filter);
-    this.beats = new BeatDetector();
+    this.beats = createBeats(this.filter);
     this.taps = new TapScore();
     this.calibration = new Calibration(offset);
-    this.marks = {model: [], stream: [], kicks: [], taps: [], modelPeaks: [], streamBeats: []};
+    this.marks = {model: [], kicks: [], taps: [], modelPeaks: []};
     this.lastUpdate = -Infinity;
     this.last = null;             // latest window: {model, gate, tEnd}
     this.face = false;
@@ -53,19 +51,7 @@ export class Pipeline {
   sample(t, rppg, now) {
     this.log?.push(rppg === null ? {k: 's', now, t} : {k: 's', now, t, r: rppg});
     this.face = rppg !== null;
-    const {added, restarted} = this.win.push(t, rppg);
-    if (restarted) {
-      this.beats.reset();
-      this.fusion.restart();
-    }
-    for (const s of added) {
-      const beat = this.beats.push(s.t, s.v);
-      this.marks.stream.push([s.t, this.beats.y1]);
-      if (beat) {
-        this.marks.streamBeats.push(beat.tPeak);
-        this.fusion.onStreamBeat(beat);
-      }
-    }
+    const {restarted} = this.win.push(t, rppg);
     if (this.win.full && t - this.lastUpdate >= UPDATE_MS) {
       this.lastUpdate = t;
       this.update();
@@ -73,12 +59,11 @@ export class Pipeline {
     return restarted;
   }
 
-  // The window, into the fusion
+  // The window's beats, to the filter
   update() {
     const t0 = this.win.t[0], tEnd = this.win.t.at(-1);
     const model = analyse(this.win.modelSignal());
-    const {gate, peaks} = this.fusion.onWindow({t0, tEnd, model});
-    if (gate.good) this.beats.setRate(model.bpm);
+    const {gate, peaks} = this.beats.onWindow({t0, tEnd, model});
     this.last = {model, gate, tEnd};
     this.solid ||= gate.good;
     this.marks.model = Array.from(model.filtered, (y, i) => [t0 + i * 1000 / FS, y]);

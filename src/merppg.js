@@ -13,7 +13,7 @@
 // ME-rPPG's output and POS's are 108–119° apart at the heart rate (on
 // windows where both are within 3 BPM of the PPG: PURE's 12 test sessions
 // and MMPD's stationary ones), so the output is negated: then POS follows
-// it by 60–70°, about 0.15 s, an offset the fusion learns online. The
+// it by 60–70°, about 0.15 s. The
 // page times beats at the peaks of the model signal; on PURE these come
 // near the troughs of PURE's finger PPG, as BeatFormer's did.
 //

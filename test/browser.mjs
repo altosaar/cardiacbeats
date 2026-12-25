@@ -43,7 +43,7 @@ await page.click('#help');
 await page.waitForTimeout(seconds * 1000);
 
 const result = await page.evaluate(async () => {
-  const {filter, fusion, perf, marks, mouth, conductor, sound} = window.cardiacbeats;
+  const {filter, beats, perf, marks, mouth, conductor, sound} = window.cardiacbeats;
   const rows = Object.fromEntries([...document.querySelectorAll('#readout dt')].map(dt => [dt.textContent, dt.nextElementSibling.textContent]));
   // The pulse map's red cells at their most over two beats
   let red = 0;
@@ -54,7 +54,7 @@ const result = await page.evaluate(async () => {
     red = Math.max(red, n);
   }
   return {rows, red, startHidden: document.getElementById('start').hidden, log: document.getElementById('log').textContent, filter: filter.state(performance.now()),
-    fusion: fusion.stats(), perf, kicks: marks.kicks.length, isolated: crossOriginIsolated,
+    beats: beats.stats(), perf, kicks: marks.kicks.length, isolated: crossOriginIsolated,
     mouth: mouth.open, chords: conductor.harmony.recent.length, audio: sound?.load() ?? {}, audioState: sound?.context.state};
 });
 const shot = arg('shot', null);

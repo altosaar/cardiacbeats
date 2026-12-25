@@ -1,7 +1,7 @@
-// A simulated heart for the fusion test (pipeline.test.mjs)
+// A simulated heart for the window-beats test (pipeline.test.mjs)
 
 import {createBeatFilter} from '../src/beatfilter.js';
-import {createFusion} from '../src/fusion.js';
+import {createBeats} from '../src/beats.js';
 import {FS} from '../src/signal.js';
 import {LENGTH} from '../src/window.js';
 
@@ -13,14 +13,12 @@ export function rng(seed) {
 }
 
 // A heart from 65 to 88 BPM over 60 s (from 15 s to 55 s), with 15 ms of
-// beat-to-beat jitter; the stream (beats.js) reports each beat 200 ms
-// late, 50 ms after the true time ± 45 ms, missing 15 %; the windows every
-// second carry each beat ± 8 ms in the interior, ± 25 ms in the last 3 s.
-// windowSnrDb: the windows' SNR (below the gate, 1 dB, they and the stream
-// count less, and the stream not at all). Returns the
+// beat-to-beat jitter; the windows every second carry each beat ± 8 ms
+// in the interior, ± 25 ms in the last 3 s. windowSnrDb: the windows' SNR
+// (below the gate, 1 dB, they count less). Returns the
 // error of the kicks against the nearest true beat: overall (20–69 s),
 // on the ramp and once steady again.
-export function simulate(seed, {filter: filterOpts = {}, jitterMs = 15, streamSdMs = 45, streamFalse = 0, edgeSdMs = 25, windowSnrDb = 5, useStream = true} = {}) {
+export function simulate(seed, {filter: filterOpts = {}, jitterMs = 15, edgeSdMs = 25, windowSnrDb = 5} = {}) {
   const randn = rng(seed);
   const beatsTrue = [];
   for (let t = 0, i = 0; t < 70000; i++) {
@@ -29,13 +27,8 @@ export function simulate(seed, {filter: filterOpts = {}, jitterMs = 15, streamSd
     t += 60000 / bpm + jitterMs * randn();
   }
   const filter = createBeatFilter(filterOpts);
-  const fusion = createFusion(filter);
+  const beats = createBeats(filter);
   const events = [];
-  for (const t of beatsTrue) {
-    if (randn() > -1.04) events.push({at: t + 200, kind: 'stream', beat: {tPeak: t + 50 + streamSdMs * randn(), confidence: 0.8}});
-    // Spurious stream peaks: a fraction streamFalse of beats get one more, anywhere in the period
-    if (streamFalse && Math.abs(randn()) < streamFalse * 1.25) { const tf = t + 300 + 400 * Math.abs(randn()) % 500; events.push({at: tf + 200, kind: 'stream', beat: {tPeak: tf, confidence: 0.5}}); }
-  }
   for (let tEnd = 10000; tEnd < 70000; tEnd += 1000) {
     const t0 = tEnd - (LENGTH - 1) * 1000 / FS;
     const inWin = beatsTrue.filter(t => t >= t0 - 500 && t <= tEnd + 500);
@@ -53,9 +46,7 @@ export function simulate(seed, {filter: filterOpts = {}, jitterMs = 15, streamSd
   let e = 0;
   for (let now = 0; now < 70000; now += 1000 / 60) {
     while (e < events.length && events[e].at <= now) {
-      const ev = events[e++];
-      if (ev.kind === 'stream') { if (useStream) fusion.onStreamBeat(ev.beat); }
-      else fusion.onWindow(ev.w);
+      beats.onWindow(events[e++].w);
     }
     for (const tick of filter.advance(now)) ticks.push(tick.tPlay);
   }
@@ -68,5 +59,5 @@ export function simulate(seed, {filter: filterOpts = {}, jitterMs = 15, streamSd
   // Beats in 20–69 s with no kick within 150 ms
   const inRange = beatsTrue.filter(t => t > 20000 && t < 69000);
   const missed = inRange.filter(b => !ticks.some(k => Math.abs(k - b) < 150)).length / inRange.length;
-  return {...error(20000, 69000), ramp: error(20000, 55000), steady: error(57000, 69000), missed, stats: fusion.stats()};
+  return {...error(20000, 69000), ramp: error(20000, 55000), steady: error(57000, 69000), missed, stats: beats.stats()};
 }

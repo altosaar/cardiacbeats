@@ -64,11 +64,11 @@ for (const e of events) {
   for (; now < e.now; now += 1000 / 60) {
     for (const tick of pipe.advance(now)) kicks.push(tick.tPlay);
     if (now >= nextRow) {
-      const c = pipe.filter.state(now), l = pipe.last, s = pipe.fusion.stats();
+      const c = pipe.filter.state(now), l = pipe.last, s = pipe.beats.stats();
       rows.push([((now - t0) / 1000).toFixed(0), l ? `${f(l.model.bpm)}/${f(l.model.snrDb)}` : '-',
         l ? (l.gate.good ? 'good' : 'FAIL') : '-', c.haveRate ? f(c.bpm) : '-', c.haveRate ? f(c.sigmaPhaseMs, 0) : '-',
         c.haveRate ? `${c.beatsUsed}/${c.beatsOutliers}` : '-', f(rate(tapTimes, now - 10000, now)), f(rate(kicks, now - 10000, now)),
-        `${f(s.sdModel, 0)}/${f(s.sdStream, 0)}/${f(s.streamOffset, 0)}`]);
+        f(s.sdEdge, 0)]);
       nextRow += every;
     }
   }
@@ -78,7 +78,7 @@ for (const e of events) {
   else if (e.k === 'k') liveKicks.push(e.t);
 }
 
-const head = ['t s', 'ME bpm/snr', 'gate', 'filter bpm', '± ms', 'used/outl', 'tap bpm', 'kick bpm', 'sd edge/stream/off'];
+const head = ['t s', 'ME bpm/snr', 'gate', 'filter bpm', '± ms', 'used/outl', 'tap bpm', 'kick bpm', 'sd edge'];
 const w = head.map((h, i) => Math.max(h.length, ...rows.map(r => String(r[i]).length)));
 for (const r of [head, ...rows]) console.log(r.map((v, i) => String(v).padStart(w[i])).join('  '));
 const shift = kicks.length && liveKicks.length ? Math.max(...liveKicks.map(k => Math.min(...kicks.map(r => Math.abs(r - k))))) : NaN;

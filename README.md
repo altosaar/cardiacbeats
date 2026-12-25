@@ -138,10 +138,9 @@ camera frame (capture.js: rVFC, capture time)
             recurrent state) → one rPPG sample
               └─ window.js: exact 30 Hz grid, last 300 samples (restart,
                  with ME-rPPG's state, on a 0.2 s gap or 0.5 s without a face)
-                 ├─ every sample: beats.js → a stream beat
                  └─ every 1 s: the window → signal.js: detrend, band-pass,
                     chirp-z HR, SNR, peaks
-  fusion.js: quality gate, stream offset, match rate and sds learned online
+  beats.js: quality gate, the window's beats and their sd
   beatfilter.js: Kalman filter over beats → kick clock ─► conductor.js:
        the kick, chords (harmony.js) and arpeggio of each beat ─► sound.js:
        SuperSonic (synth/cardiacbeats.scd)
@@ -169,9 +168,8 @@ that picture (handing a frame to the workers takes 0.6 ms).
 | `src/model-worker.js` | ME-rPPG on ONNX Runtime Web, one step per frame, in order |
 | `src/merppg.js` | ME-rPPG's step: crop, frame interval and recurrent state in, one sample out; restarts on a gap (pure) |
 | `src/dsp.js` | Smoothness-priors detrend (pure) |
-| `src/beats.js` | Streaming beat detection on ME-rPPG's output: band-pass, peaks, cosine-fit timing (pure) |
 | `src/signal.js` | HR, SNR and peaks of a window, as BeatFormer's `evaluate.py` (pure) |
-| `src/fusion.js` | Gate, and window and stream beats into the filter, each with its sd (pure) |
+| `src/beats.js` | Gate, and each window's beats into the filter, each with its sd (pure) |
 | `src/beatfilter.js` | Kalman filter over beat numbers for late and out-of-order beats, and the kick clock (pure) |
 | `src/blinks.js` | Blink and wink detection from each eye's openness (pure) |
 | `src/taps.js` | Tap scoring, and the kicks' offset from runs of pinches (pure) |
@@ -192,32 +190,22 @@ that picture (handing a frame to the workers takes 0.6 ms).
 
 ### Beat timing
 
-Both kinds of beat come from ME-rPPG's output. The peaks of its
-band-passed 10 s window are the cleanest beat times, but they come 0.5–3 s
-late: the window is analysed once a second, and its last half second is
-too close to its edge for the zero-phase band-pass. The same output,
-streamed through `beats.js` (a causal band-pass, peaks timed by a cosine
-fit), gives beats 0.2 s after the pulse, noisier. `fusion.js` feeds both
-to `beatfilter.js`:
+The beats come from ME-rPPG's output: the peaks of its band-passed 10 s
+window, analysed once a second. They are clean, but 0.5–3 s late: the
+window's last half second is too close to its edge for the zero-phase
+band-pass. The kicks do not wait for them: `beats.js` feeds the beats to
+`beatfilter.js`, which predicts the next ones.
 
-- Each good window replaces all of its earlier beat times, so every beat
-  is timed by the latest window that saw it. Peaks in the window's last
-  3 s get the edge sd, learned online as the scatter of a young peak
-  against the same beat re-timed deep in a later window (4–9 s old);
-  deeper peaks get 10 ms.
-- Stream beats are shifted by their median offset from the window's
-  interior peaks, and their sd is their robust scatter about them
-  (1.4826 × MAD). They count only while the last window passed the gate
-  and at least 80 % of the stream's last 30 judged beats were within
-  150 ms of a window peak; a window that rules the stream out takes back
-  the stream beats it covers: spurious peaks are outliers, not noise a
-  larger sd absorbs.
+- Each window replaces all of its earlier beat times, so every beat is
+  timed by the latest window that saw it. Peaks in the window's last 3 s
+  get the edge sd, learned online as the scatter of a young peak against
+  the same beat re-timed deep in a later window (4–9 s old); deeper peaks
+  get 10 ms.
 - The window's HR is a weak prior on the period (± 2 BPM), and the period
   is kept within ± 30 % of it.
-- While the last window failed the quality gate, or before the first one,
-  every sd is 3× larger, so the stream alone starts the kicks and the next
-  good window pulls them back. Only good windows set the rate prior and
-  teach the offset, the match rate and the sds.
+- While a window fails the quality gate every sd is 3× larger, and the
+  next good window pulls the beat back. Only good windows set the rate
+  prior and teach the sd.
 
 The filter's state is the latest beat's time, the period and the period's
 change per beat (decaying 2 % per beat). It runs again over the last 12 s
@@ -239,14 +227,11 @@ ahead and scheduled through `getOutputTimestamp`, so output latency is
 included.
 
 On the simulated heart in `test/sim.js` (65 → 88 BPM, 15 ms beat-to-beat
-jitter, the stream ± 45 ms, the window ± 8 ms inside and ± 25 ms at its
-edge) the kicks are 1–11 ± 43–61 ms from the true beats (seeds 1–3), with
-0–2 % of beats left without a kick within 150 ms. With the stream at
-± 80 ms it is 2 %; with 40 % spurious stream peaks the match rate (57–67 %)
-turns the stream off and it is 0 %, where the first version of this
-filter missed 77–92 %, as in a real session with long gaps in the kicks.
-With exact beat times the filter reaches ± 17 ms, the 15 ms jitter, so
-what remains comes from the timing noise of the newest beats.
+jitter, the window ± 8 ms inside and ± 25 ms at its edge) the kicks are
+7–9 ± 43–60 ms from the true beats (seeds 1–3), with 0–2 % of beats left
+without a kick within 150 ms. With exact beat times the filter reaches
+± 17 ms, the 15 ms jitter, so what remains comes from the timing noise of
+the newest beats.
 
 On real faces, the page's modules run offline on ME-rPPG's output for
 PURE's 12 test sessions and MMPD's 660 videos (from the BeatFormer repo's
@@ -254,16 +239,17 @@ preprocessing), kicks scored against the PPG's beats after each session's
 median offset (from 20 s on; a beat is missed without a kick within
 150 ms, which the PPG's own beat-to-beat variation already makes common):
 
-| Beats missed, kick sd (median session) | Window alone | Window + stream |
+| Beats missed, kick sd (median session) | The page (windows alone) | With a per-frame detector as well |
 | --- | --- | --- |
 | PURE, 12 sessions | 23.4 %, 75 ms | 21.3 %, 69 ms |
 | MMPD, 130 sessions passing the gate ≥ 50 % of the time | 36.3 %, 77 ms | 33.2 %, 74 ms |
 | MMPD, all 660 | 46.5 %, 80 ms | 45.7 %, 81 ms |
 
-The stream's beats matched the window's 93–100 % of the time (session
-medians), so the match rate seldom turns it off. A POS stream in its place
-(roughly the design before; its own gate approximated) missed 56.5 % on
-PURE and 38.2 % on the 130 MMPD sessions.
+The second column is what the page did until a per-frame beat detector on
+the same output (a causal band-pass, beats 0.2 s after the pulse, aligned
+to the windows and left out when it stopped matching them) was taken out:
+2–3 points fewer missed beats, for about 250 lines and three more learned
+quantities.
 
 ### Pulse map
 
@@ -473,7 +459,7 @@ the output, which puts its peaks near the trough of PURE's finger PPG
 
 ```
 npm install                                   # Playwright, for the browser test only
-npm test                                      # Node: golden vectors, ME-rPPG parity, crop, window, filter, fusion, blinks, harmony, gestures, pulse map, pinch, sync
+npm test                                      # Node: golden vectors, ME-rPPG parity, crop, window, filter, window beats, blinks, harmony, gestures, pulse map, pinch, sync
 node test/browser.mjs --mbps 30               # the same on a slow line, as a first visit
 node test/sound.mjs                           # the sound engine in Chrome, recorded: kick timing, loudness, peaks (needs ffmpeg)
 node test/make-y4m.mjs [--variant blink]      # the synthetic face as a fake-camera video (about 200 MB, not committed)
@@ -487,8 +473,8 @@ scipy, HR within 0.1 BPM), and ME-rPPG against
 `test/fixtures/golden_merppg.json` (`tools/golden-merppg.py`): the 36×36
 area resize within 1e-6 of cv2, and 120 steps on the vendored ONNX Runtime
 Web within 1e-3 relative of ONNX Runtime in Python, at fixed and at
-jittered frame intervals. The beat filter and fusion
-run on the simulated heart, including a poor stream; the blink detector runs on
+jittered frame intervals. The beat filter and the windows' beats
+run on the simulated heart, also with every window below the gate; the blink detector runs on
 eight seeded eye traces (blinks, winks, winks the other eye narrows with, looking down, glasses, 15 Hz, a
 lost face, blendshape scores). `browser.mjs` runs the page on Chrome's
 fake camera and checks the HR, the kicks, the model time (about 8–12 ms

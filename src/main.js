@@ -4,8 +4,8 @@
 //   camera frame (capture.js) ─► face-worker (landmarks, 36×36 face crop,
 //     eye openness)
 //     ├─ by a port of its own ─► model-worker: one ME-rPPG step per frame,
-//     │  in order ─► pipeline.js: window ─► stream beats + 10 s windows ─►
-//     │  fusion ─► beatfilter ─► conductor.js (chords, arpeggio) ─►
+//     │  in order ─► pipeline.js: 10 s windows ─► beats.js ─►
+//     │  beatfilter ─► conductor.js (chords, arpeggio) ─►
 //     │  sound.js: a kick per beat from the first good window on, the
 //     │  harmony around it
 //     ├─ the pulse map of the crop ─► view.js
@@ -29,7 +29,7 @@
 import {frameClock, hiddenTicks} from './capture.js';
 import {LENGTH} from './window.js';
 import {FS} from './signal.js';
-import {GATE} from './fusion.js';
+import {GATE} from './beats.js';
 import {Pipeline} from './pipeline.js';
 import {BlinkDetector} from './blinks.js';
 import {createSound, preloadSound} from './sound.js';
@@ -66,7 +66,7 @@ const stored = {
 const offsetAtStart = Number(stored.get()) || 0;
 // Every input is recorded, for SAVE THE SESSION (about 4 kB per second)
 const pipe = new Pipeline({record: true, offset: offsetAtStart});
-const {filter, fusion, taps, win, marks, calibration} = pipe;
+const {filter, beats, taps, win, marks, calibration} = pipe;
 const blinks = new BlinkDetector();
 const blinkCount = {both: 0, left: 0, right: 0};
 const mouth = {mar: NaN, open: 0};
@@ -294,14 +294,14 @@ function status() {
 }
 
 function rows(now) {
-  const c = filter.state(now), s = fusion.stats(), t = taps.stats(), last = pipe.last;
+  const c = filter.state(now), s = beats.stats(), t = taps.stats(), last = pipe.last;
   const h = conductor.harmony.chord, g = gestures.value, pct = v => `${f0(v * 100)} %`;
   const hr = r => r ? `${f1(r.bpm)} BPM   SNR ${f1(r.snrDb)} DB${last.gate.good ? '' : '   NOT GATED'}` : '-';
   return [
     ['STATUS', status()],
     ['ME-RPPG', hr(last?.model)],
     ['BEAT FILTER', c.haveRate ? `${f1(c.bpm)} ± ${f1(c.sigmaBpm)} BPM   NEXT BEAT ± ${f0(c.sigmaPhaseMs)} MS   ${c.status.toUpperCase()}   ${c.beatsUsed} BEATS, ${c.beatsOutliers} OUTLIERS` : 'NO RATE YET'],
-    ['BEAT SD', `WINDOW EDGE ${f0(s.sdModel)} MS (${s.nModel})   STREAM ${f0(s.sdStream)} MS (${s.nStream})   STREAM OFFSET ${signed(s.streamOffset)} MS`],
+    ['BEAT SD', `NEWEST BEATS ± ${f0(s.sdEdge)} MS (${s.nEdge})`],
     ['TAPS', t.n ? `${t.n}   TAP - KICK ${signed(t.mean)} ± ${f0(t.sd)} MS   TAP RATE ${f1(t.bpm)} BPM` : 'TAP ON EACH PULSE YOU FEEL'],
     ['PINCH SYNC', `KICKS ${signed(calibration.offset)} MS FROM THE BEAT   ${calibration.run.length} PINCHES IN THIS RUN   THUMB TO INDEX ${pinchGapNow === null ? 'NO HAND' : `${pinchGapNow.toFixed(2)} PALMS`}`],
     ['TIMING', `FACE ${f1(perf.faceMs)} MS/FRAME   MODEL ${f1(perf.modelMs)} MS/FRAME   POSE ${f1(perf.poseMs)} MS   HAND ${f1(perf.handMs)} MS, EVERY ${f0(perf.handEvery)} MS   FRAMES DROPPED ${perf.dropped}/${perf.frames}   CAPTURE TO FACE ${f0(perf.lag.face)} MS   KICKS LATE ${perf.late}`],
@@ -410,6 +410,6 @@ for (const type of ['keydown', 'keypress', 'keyup']) {
 document.addEventListener('visibilitychange', () => { if (!document.hidden) sound?.on(true); });
 hiddenTicks(play);
 
-window.cardiacbeats = {view, pipe, filter, fusion, taps, calibration, win, perf, marks, blinks, mouth, gestures, conductor,
+window.cardiacbeats = {view, pipe, filter, beats, taps, calibration, win, perf, marks, blinks, mouth, gestures, conductor,
   get sound() { return sound; }};   // for the console and tests
 requestAnimationFrame(loop);
