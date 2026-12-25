@@ -6,18 +6,20 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import {HandLandmarker, FilesetResolver} from '../vendor/tasks-vision@1.0.1/vision_bundle.mjs';
-import {PinchDetector, pinchGap, pinchPoint, fingerSpread, palmPoint} from './pinch.js';
+import {Hands} from './pinch.js';
 
 const WASM = new URL('../vendor/tasks-vision@1.0.1/wasm', import.meta.url).href;
 const MODEL = new URL('../vendor/hand_landmarker@1/hand_landmarker.task', import.meta.url).href;
 let landmarker = null;
-const detectors = {Left: new PinchDetector(), Right: new PinchDetector()};
+const hands = new Hands();
 
 self.onmessage = async ({data}) => {
   if (data.type === 'init') {
     try {
       landmarker = await HandLandmarker.createFromOptions(await FilesetResolver.forVisionTasks(WASM, true), {
-        baseOptions: {modelAssetPath: MODEL, delegate: 'CPU'}, runningMode: 'VIDEO', numHands: 2});
+        baseOptions: {modelAssetPath: MODEL, delegate: 'CPU'}, runningMode: 'VIDEO', numHands: 2,
+        // Below the defaults (0.5): a pinching hand in front of a face or a neck is easily let go of
+        minHandDetectionConfidence: 0.35, minHandPresenceConfidence: 0.35, minTrackingConfidence: 0.35});
       self.postMessage({type: 'ready'});
     } catch (e) {
       self.postMessage({type: 'error', message: String(e?.message || e)});
@@ -25,16 +27,9 @@ self.onmessage = async ({data}) => {
     return;
   }
   const t0 = performance.now(), {bitmap, t} = data;
-  const found = landmarker.detectForVideo(bitmap, t), pinches = [];
-  const aspect = bitmap.width / bitmap.height;
-  let spread = null, at = null;
-  found.landmarks.forEach((lm, i) => {
-    const pinched = detectors[found.handedness[i][0].categoryName]?.push(t, pinchGap(lm, aspect));
-    if (pinched != null) pinches.push({t: pinched, ...pinchPoint(lm)});
-    const s = fingerSpread(lm, aspect);
-    if (spread === null || s > spread) [spread, at] = [s, palmPoint(lm)];
-  });
+  const found = landmarker.detectForVideo(bitmap, t);
+  const out = hands.push(t, found.landmarks, found.worldLandmarks, bitmap.width / bitmap.height);
   bitmap.close();
-  // spread: 0..1 for the hand with its fingers widest, at its palm; null without a hand
-  self.postMessage({type: 'hands', seen: found.landmarks.length > 0, pinches, spread, at, ms: performance.now() - t0});
+  // pinches: [{t, x, y}]; spread: 0..1 for the hand with its fingers widest, at its palm; null without a hand
+  self.postMessage({type: 'hands', seen: found.landmarks.length > 0, ...out, ms: performance.now() - t0});
 };

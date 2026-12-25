@@ -6,7 +6,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {PulseMap, renderPulseMap} from '../src/pulsemap.js';
-import {PinchDetector, pinchGap, fingerSpread} from '../src/pinch.js';
+import {PinchDetector, pinchGap, fingerSpread, Hands} from '../src/pinch.js';
 import {Calibration, MAX_OFFSET_MS} from '../src/taps.js';
 import {Pipeline} from '../src/pipeline.js';
 import {BoxFilter} from '../src/roi.js';
@@ -74,18 +74,36 @@ test('pulse map: starts over after a gap; the picture is grey where the tint is 
   assert.deepEqual([...renderPulseMap(frames[0].crop, tint).subarray(0, 4)], [255, 0, 0, 255]);
 });
 
-test('pinch: timed where the gap closes, between frames; a closed hand never pinches', () => {
-  const d = new PinchDetector(), found = [];
-  // The gap closes linearly from 1 to 0.1 over 120 ms, six times, 800 ms apart
-  const gap = t => { const u = (t - 300) % 800; return t < 300 || u > 400 ? 1 : Math.max(0.1, 1 - 0.9 * u / 120); };
-  for (let t = 0; t < 5000; t += 1000 / 30) { const at = d.push(t, gap(t)); if (at !== null) found.push(at); }
-  assert.equal(found.length, 6);
-  // The gap is at 0.35 after 86.7 ms
-  for (const [k, at] of found.entries()) assert.ok(Math.abs(at - (300 + k * 800 + 86.7)) < 8, `${at}`);
-  const closed = new PinchDetector();
-  for (let t = 0; t < 2000; t += 33) assert.equal(closed.push(t, 0.2), null);
-  // In sight again after a second away: open must be seen again first
-  for (const [t, g] of [[0, 1], [33, 0.6], [1500, 0.2]]) assert.equal(d.push(10000 + t, g), null);
+// The gap of a hand that pinches every 800 ms from 300 ms on: from `open`
+// it closes linearly over 120 ms to `closed`, stays for 200 ms, and opens
+const pinching = (open, closed) => t => {
+  const u = (t - 300) % 800;
+  return t < 300 || u > 320 ? open : Math.max(closed, open - (open - closed) * u / 120);
+};
+const pinches = (gap, {until = 5000, noise = 0, seed = 1} = {}) => {
+  const d = new PinchDetector(), randn = rng(seed), found = [];
+  for (let t = 0; t < until; t += 1000 / 30) { const at = d.push(t, gap(t) + noise * randn()); if (at !== null) found.push(at); }
+  return found;
+};
+
+test('pinch: timed where the tips meet, between frames; wide or small, with jitter', () => {
+  for (const [open, closed, noise] of [[1, 0.1, 0], [0.45, 0.2, 0], [0.6, 0.28, 0.008], [0.4, 0.15, 0.008]]) {
+    const found = pinches(pinching(open, closed), {noise});
+    assert.equal(found.length, 6, `open ${open}, closed ${closed}: ${found.length} pinches`);
+    // The tips meet 120 ms into each pinch
+    for (const [k, at] of found.entries()) assert.ok(Math.abs(at - (300 + k * 800 + 120)) < 30, `open ${open}: ${at - (300 + k * 800 + 120)} ms off`);
+  }
+  const off = pinches(pinching(0.7, 0.2), {until: 60000}).map((at, k) => at - (300 + k * 800 + 120));
+  assert.ok(Math.abs(off.reduce((a, b) => a + b) / off.length) < 12, 'no bias to speak of');
+});
+
+test('pinch: a closed hand, a jittering open hand and a slowly closing one that never meets do not pinch', () => {
+  assert.deepEqual(pinches(() => 0.2, {noise: 0.01}), []);
+  assert.deepEqual(pinches(() => 0.6, {noise: 0.02}), []);
+  assert.deepEqual(pinches(t => Math.max(0.2, 0.9 - 0.0002 * t), {noise: 0.005}), [], 'closing over 3.5 s is not a pinch');
+  // Lost for a second mid-pinch, then closed: it must open again first
+  const d = new PinchDetector();
+  for (const [t, g] of [[0, 0.8], [33, 0.5], [1500, 0.2], [1533, 0.2], [1566, 0.2]]) assert.equal(d.push(t, g), null);
 });
 
 test('pinch gap: in palm sizes, whatever the frame shape', () => {
@@ -93,6 +111,10 @@ test('pinch gap: in palm sizes, whatever the frame shape', () => {
   lm[0] = {x: 0.5, y: 0.7}; lm[9] = {x: 0.5, y: 0.5};          // palm 0.2 of the height
   lm[4] = {x: 0.45, y: 0.3}; lm[8] = {x: 0.5, y: 0.3};         // tips 0.05 of the width apart
   assert.ok(Math.abs(pinchGap(lm, 4 / 3) - 0.05 * 4 / 3 / 0.2) < 1e-9);
+  // In 3-D (world landmarks): depth counts
+  const world = lm.map(p => ({...p, z: 0}));
+  world[8].z = 0.12;
+  assert.ok(Math.abs(pinchGap(world) - 0.13 / 0.2) < 1e-9);
 });
 
 test('fingers apart: from tips together to a splayed hand', () => {
@@ -106,6 +128,27 @@ test('fingers apart: from tips together to a splayed hand', () => {
   assert.equal(fingerSpread(hand(0.2), 1), 0);
   assert.ok(Math.abs(fingerSpread(hand(0.475), 1) - 0.5) < 1e-6);
   assert.equal(fingerSpread(hand(0.8), 1), 1);
+});
+
+test('hands: two hands followed by where they are, whatever order they come in; one pinches', () => {
+  // A hand at wrist x, its palm 0.2 high, thumb and index tips `gap` palm sizes apart (in 3-D too)
+  const hand = (x, gap) => {
+    const lm = Array.from({length: 21}, () => ({x, y: 0.5, z: 0}));
+    lm[0] = {x, y: 0.7, z: 0};
+    lm[4] = {x: x - gap * 0.1, y: 0.3, z: 0}; lm[8] = {x: x + gap * 0.1, y: 0.3, z: 0};
+    return lm;
+  };
+  const hands = new Hands(), gap = pinching(0.7, 0.2), found = [];
+  for (let t = 0, k = 0; t < 5000; t += 1000 / 30, k++) {
+    // The pinching hand drifts; the other stays closed; their order flips every frame, and every 20th frame the pinching hand is not seen
+    const both = [hand(0.25 + 0.00001 * t, gap(t)), hand(0.75, 0.2)], seen = k % 20 === 7 ? [both[1]] : k % 2 ? both : both.reverse();
+    const out = hands.push(t, seen, seen, 4 / 3);
+    found.push(...out.pinches);
+    assert.ok(out.spread !== null && out.at.x > 0);
+  }
+  assert.equal(found.length, 6);
+  assert.ok(found.every(p => Math.abs(p.x - 0.27) < 0.05), 'at the pinching hand');
+  assert.deepEqual(hands.push(6000, [], [], 4 / 3), {pinches: [], spread: null, at: null, gap: null});
 });
 
 test('calibration: 8 pinches that agree set the offset; scattered ones do not', () => {

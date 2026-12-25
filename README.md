@@ -81,11 +81,18 @@ within 80 ms; the pop is then a larger burst, the corner says the kick is on
 your pulse, and three notes climb); scattered pinches change nothing, and
 the corner says they are too uneven.
 The offset (at most ± 300 ms) is kept in `localStorage`; CLEAR THE PINCH CHANGE
-clears it. A pinch is the gap between the two tips closing below 0.35 palm
-sizes after being above 0.55, timed between frames on the line through the
-two around it. It is on the camera's clock, as the face is, so the camera's
-delay cancels. The offset removes a constant; it does not make noisy beats
-less noisy (TAPS: ± ms). The thresholds are untested on real hands so far.
+clears it. A pinch is found by the shape of the gap between the two tips
+over time, measured in 3-D (the hand model's world landmarks) in palm
+sizes: it falls by at least 0.15 within 0.45 s, to under 0.42, and stops
+falling; the next pinch needs it to rise by 0.1 first. So small pinches
+count, however far the hand opens between them, and however it is turned.
+The pinch is timed halfway between the last two falling frames (within
+17 ms). Hands are followed from frame to frame by where they are, and
+watched on every frame until 1.5 s after one was last seen. It is on the
+camera's clock, as the face is, so the camera's delay cancels. The offset
+removes a constant; it does not make noisy beats less noisy (TAPS: ± ms).
+The levels are untested on real hands so far: the PINCH SYNC row shows the
+gap as it is read (THUMB TO INDEX), to set them by.
 
 Light from the front, even across the face, matters most.
 

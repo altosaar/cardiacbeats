@@ -42,6 +42,7 @@ import {View} from './view.js';
 const MOUTH_FROM = 0.03, MOUTH_TO = 0.6;
 const POSE_EVERY_MS = 80;        // at least, and twice what a pose takes (at 50 the face worker missed 2 % of frames)
 const HAND_IDLE_MS = 200;        // between looks for a hand while none is in sight
+const HAND_KEEP_MS = 1500;       // every frame goes on this long after a hand was last seen: one may be lost for a frame mid-pinch
 const PINCH_NOTE_MS = 2500;      // a pinch's count stays in the corner this long
 const OFFSET_KEY = 'cardiacbeats.offset';
 const TIMBRE_MS = 100;
@@ -73,7 +74,8 @@ const perf = {faceMs: NaN, modelMs: NaN, poseMs: NaN, handMs: NaN, late: 0, fram
 let started = false, exposure = '-', clock = '-', sound = null, camera = null;
 let faceBusy = false, lastReadout = 0, lastTimbre = 0;
 let poseWorker = null, poseReady = false, poseBusy = false, lastPose = -Infinity, sure = 0;
-let handWorker = null, handReady = false, handBusy = false, handSeen = false, lastHand = -Infinity;
+let pinchGapNow = null;          // thumb to index, in palm sizes, for the readout
+let handWorker = null, handReady = false, handBusy = false, handSeenAt = -Infinity, lastHand = -Infinity;
 
 const ready = name => worker => new Promise((ok, fail) => worker.addEventListener('message', ({data}) => {
   if (data.type === 'ready') { view.log(`${name} ready${data.threads ? ` (${data.threads} threads)` : ''}`); ok(); }
@@ -99,7 +101,7 @@ function onFrame({captureTime, clock: c}) {
   // The pose model takes what time is left: never more than half a core
   const pose = poseReady && !poseBusy && captureTime - lastPose >= Math.max(POSE_EVERY_MS, 2 * (perf.poseMs || 0));
   // Pinches are timed between frames: every frame while a hand is in sight
-  const hand = handReady && !handBusy && captureTime - lastHand >= (handSeen ? 0 : HAND_IDLE_MS);
+  const hand = handReady && !handBusy && captureTime - lastHand >= (captureTime - handSeenAt < HAND_KEEP_MS ? 0 : HAND_IDLE_MS);
   if (pose) [poseBusy, lastPose] = [true, captureTime];
   if (hand) [handBusy, lastHand] = [true, captureTime];
   // The video is read once; the other workers get copies of that picture
@@ -140,8 +142,9 @@ function startHands() {
     if (data.type === 'error') view.log(`no pinches: ${data.message}`);
     if (data.type !== 'hands') return;
     handBusy = false;
-    handSeen = data.seen;
+    if (data.seen) handSeenAt = lastHand;
     gestures.fingers(data.spread);
+    pinchGapNow = data.gap;
     view.fingers(data.at);
     perf.handMs = data.ms;
     for (const p of data.pinches) {
@@ -277,7 +280,7 @@ function rows(now) {
     ['BEAT FILTER', c.haveRate ? `${f1(c.bpm)} ± ${f1(c.sigmaBpm)} BPM   NEXT BEAT ± ${f0(c.sigmaPhaseMs)} MS   ${c.status.toUpperCase()}   ${c.beatsUsed} BEATS, ${c.beatsOutliers} OUTLIERS` : 'NO RATE YET'],
     ['BEAT SD', `WINDOW EDGE ${f0(s.sdModel)} MS (${s.nModel})   STREAM ${f0(s.sdStream)} MS (${s.nStream})   STREAM OFFSET ${signed(s.streamOffset)} MS`],
     ['TAPS', t.n ? `${t.n}   TAP - KICK ${signed(t.mean)} ± ${f0(t.sd)} MS   TAP RATE ${f1(t.bpm)} BPM` : 'TAP ON EACH PULSE YOU FEEL'],
-    ['PINCH SYNC', `KICKS ${signed(calibration.offset)} MS FROM THE BEAT   ${calibration.run.length} PINCHES IN THIS RUN`],
+    ['PINCH SYNC', `KICKS ${signed(calibration.offset)} MS FROM THE BEAT   ${calibration.run.length} PINCHES IN THIS RUN   THUMB TO INDEX ${pinchGapNow === null ? 'NO HAND' : `${pinchGapNow.toFixed(2)} PALMS`}`],
     ['TIMING', `FACE ${f1(perf.faceMs)} MS/FRAME   MODEL ${f1(perf.modelMs)} MS/FRAME   POSE ${f1(perf.poseMs)} MS   HAND ${f1(perf.handMs)} MS   FRAMES DROPPED ${perf.dropped}/${perf.frames}   KICKS LATE ${perf.late}`],
     ['BLINKS', `${blinkCount.both} BLINKS   ${blinkCount.left} LEFT WINKS   ${blinkCount.right} RIGHT WINKS`],
     ['BROWS', `${g.brow > 0.15 ? 'RAISED' : g.brow < -0.15 ? 'FROWN' : 'AT REST'}   ${signed(g.brow * 100)}   ${gestures.flashes} RAISES`],
