@@ -333,7 +333,7 @@ write.(\sl_verb, { |t60 = 3, long = 7, damp = 0.25, amp = 0.85, depth = 4, t_blo
 
 // The master: one centred low end, a compressor that glues (−16 dB,
 // 2.5:1, soft knee), a gentle saturator, and the limiter
-write.(\sl_master, { |gain = 2, amp = 1, ceiling = -3|
+write.(\sl_master, { |gain = 1.7, amp = 1, ceiling = -3|
   var sig = HPF.ar(HPF.ar(In.ar(mix, 2), 30), 30) * gain;
   var mid = sig.sum * 0.5, side = HPF.ar((sig[0] - sig[1]) * 0.5, 150);
   var lvl = (LPF.ar(HPF.ar(mid, 90).squared + side.squared, 25).max(1e-10).sqrt).ampdb;

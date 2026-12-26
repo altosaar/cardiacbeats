@@ -3,7 +3,7 @@
 //   camera frame (the root's capture.js)
 //     ├─► the root's face-worker.js ─► by a port ─► the root's model-worker.js (ME-rPPG)
 //     │      └─► where the face is ─► view.js             └─► pulse.js (the root's pipeline.js) ─► beats, known ahead
-//     └─► hand-worker.js (every frame while a hand is seen) ─┐                                       │
+//     └─► hand-worker.js (the newest frame, whenever free) ──┐                                       │
 //   pointer.js (?input=pointer), window.__inject(frame) ─────┤                                       │
 //                                                            ▼                                       ▼
 //   game.js: hands.js (pinch, pull, release) ─► judged against heart.js ─► flight.js (sparks, chimes)
@@ -27,8 +27,7 @@ import {View} from './view.js';
 import {CHIMES} from './flight.js';
 
 const READOUT_MS = 120, LIGHTS_MS = 80, LISTEN_MS = 200;
-const HAND_IDLE_MS = 60;          // between looks for a hand while none is in sight: every other frame; the face gets them all
-const HAND_KEEP_MS = 600;         // every frame goes on this long after a hand was last seen
+const FACE_QUEUE = 2;             // frames with the face worker, at work and waiting: one more is dropped, and interpolated over
 const LOOK_LINES = 480;           // the models look at a picture this high, as the root's do; at 720 lines the face took longer than a frame
 const MISSING_MS = 3000;          // before saying what is missing
 const DARK = 0.16;                // mean brightness of the picture, 0..1
@@ -45,11 +44,12 @@ let sim = null;
 const face = new CameraPulse();
 let sound = null, started = false, startedAt = 0, injected = false, liveCamera = false;
 let faceWorker = null, modelWorker = null, handWorker = null;
-let faceReady = false, modelReady = false, handReady = false, faceBusy = false, handBusy = false;
-let lastFrameAt = 0, lastDraw = 0, lastReadout = 0, lastLights = 0, lastListen = 0, lastHand = -Infinity, handSeenAt = -Infinity;
+let faceReady = false, modelReady = false, handReady = false, handBusy = false;
+let faceQueue = 0, handNext = null, gaveWay = false;   // handNext {t, bitmap}: the newest frame, for when the hand worker is free
+const looks = [];                 // when the last second's looks for hands came back
+let lastFrameAt = 0, lastDraw = 0, lastReadout = 0, lastLights = 0, lastListen = 0, handSeenAt = -Infinity;
 let listening = false, stateNow = null;
-let waiting = null;               // {t, bitmap}: a frame for the face worker, once it is free
-const seen = {face: 0, hands: 0, dark: 0};    // when each was last as it should be
+const seen = {face: 0, hands: 0, dark: 0, edge: -Infinity};    // when each was last as it should be
 const perf = {frames: 0, dropped: 0, fps: 0, faceMs: NaN, modelMs: NaN, handMs: NaN, handFrames: 0, yielded: 0, sendMs: NaN, sendMaxMs: 0, lagMs: NaN,
   beats: 0, late: 0, lead: Infinity, catches: 0, launches: 0, shots: [0, 0, 0], offs: [], errors: 0};
 const log = [];
@@ -81,6 +81,7 @@ function receive(frame) {
     if (e.type === 'launch') { perf.launches++; perf.shots[e.shot]++; perf.offs.push(e.off); if (perf.offs.length > 8) perf.offs.shift(); }
   }
   if (frame.hands.length) seen.hands = t0;
+  if (game.hands.hands.some(h => h.at.leaving)) seen.edge = t0;
   view.covered = covers(view.face, game.hands.hands.map(h => h.at));
   lastFrameAt = t0;
   return events;
@@ -143,12 +144,7 @@ function startWorkers() {
     // Two workers fetching MediaPipe at once abort one another: the hands come second
     if (data.type === 'ready' || data.type === 'error') startHands();
     if (data.type !== 'sample') return;
-    faceBusy = false;
-    if (waiting?.bitmap) {
-      const {t, bitmap} = waiting;
-      [waiting, faceBusy] = [null, true];
-      faceWorker.postMessage({type: 'frame', t, bitmap}, [bitmap]);
-    }
+    faceQueue--;
     perf.faceMs = smooth(perf.faceMs, data.ms);
     view.face = faceOnStage(data, game.aspect);
     if (view.face) seen.face = performance.now();
@@ -174,11 +170,22 @@ function startHands() {
     perf.handMs = smooth(perf.handMs, data.ms);
     perf.lagMs = smooth(perf.lagMs, performance.now() - data.t);
     perf.handFrames++;
-    if (data.hands.length) handSeenAt = data.t;
+    const now = performance.now();
+    looks.push(now);
+    while (looks[0] < now - 1000) looks.shift();
+    if (data.hands.length) handSeenAt = now;
+    if (handNext) { const next = handNext; handNext = null; lookForHands(next); }
     // Without injected hands, which would be lost among the camera's
     if (!injected && !pointer) { view.bones = true; receive(data); }
   };
   handWorker.postMessage({type: 'init'});
+}
+
+function lookForHands({t, bitmap}) {
+  // One at a time, and next the newest: a look takes longer than a frame, and waiting for the frame after it would halve them
+  if (handBusy) { handNext?.bitmap.close(); handNext = {t, bitmap}; return; }
+  handBusy = true;
+  handWorker.postMessage({t, bitmap}, [bitmap]);
 }
 
 function onFrame({captureTime: t}) {
@@ -187,25 +194,22 @@ function onFrame({captureTime: t}) {
   if (perf.last) perf.fps += 0.05 * (1000 / Math.max(1, now - perf.last) - perf.fps);
   perf.last = now;
   perf.frames++;
-  // One frame in the face worker and one waiting for it: the pulse needs them all. A third is dropped, and interpolated over
-  if (waiting) { perf.dropped++; return; }
-  // A face worker that is behind comes first: this frame is not for the hands
-  const wanted = handReady && !handBusy && !pointer && t - lastHand >= (t - handSeenAt < HAND_KEEP_MS ? 0 : HAND_IDLE_MS);
-  const hand = wanted && !faceBusy;
-  if (wanted && !hand) perf.yielded++;
-  if (hand) [handBusy, lastHand] = [true, t];
-  // The video is read once; the hands get a clone of the face's picture
-  let mine = null;
-  if (faceBusy) mine = waiting = {t, bitmap: null};
-  else faceBusy = true;
+  // Every frame is for both. Only when the face has two to do already does it lose this one; the hands then
+  // give way too, but never twice running: however slow the face, they get every other frame
+  const forFace = faceQueue < FACE_QUEUE, wanted = handReady && !pointer;
+  gaveWay = wanted && !forFace && !gaveWay;
+  const forHands = wanted && !gaveWay;
+  if (!forFace) perf.dropped++;
+  if (gaveWay) perf.yielded++;
+  if (!forFace && !forHands) return;
+  if (forFace) faceQueue++;
   const k = Math.min(1, LOOK_LINES / video.videoHeight), size = {resizeWidth: Math.round(k * video.videoWidth), resizeHeight: Math.round(k * video.videoHeight), resizeQuality: 'medium'};
-  createImageBitmap(video, k < 1 ? size : {}).then(bitmap => {
-    if (hand) handWorker.postMessage({t, bitmap});
-    // The one before may have been answered meanwhile
-    if (mine && faceBusy) { mine.bitmap = bitmap; return; }
-    if (mine) { waiting = null; faceBusy = true; }
-    faceWorker.postMessage({type: 'frame', t, bitmap}, [bitmap]);
-  }, () => { if (mine) waiting = null; else faceBusy = false; if (hand) handBusy = false; });
+  createImageBitmap(video, k < 1 ? size : {}).then(async bitmap => {
+    // The video is read once; the hands get a copy
+    const copy = forFace && forHands ? await createImageBitmap(bitmap).catch(() => null) : bitmap;
+    if (forFace) faceWorker.postMessage({type: 'frame', t, bitmap}, [bitmap]);
+    if (forHands && copy) lookForHands({t, bitmap: copy});
+  }, () => { if (forFace) faceQueue--; });
 }
 
 // The mouse in place of the hands; the face goes on being read
@@ -304,7 +308,8 @@ const light = (id, state, title) => { const el = $(id); if (el.dataset.state !==
 function lights(now, p) {
   const loading = needsCamera && liveCamera;
   light('light-face', p.simulated && !liveCamera ? 'none' : loading && !faceReady ? 'loading' : now - seen.face < 600 ? 'on' : 'off', 'Your face');
-  light('light-hands', loading && !handReady && !pointer ? 'loading' : now - seen.hands < 400 ? 'on' : 'off', 'Your hands');
+  light('light-hands', loading && !handReady && !pointer ? 'loading' : now - seen.hands < 400 && (pointer || injected || handSeenAt > now - 400) ? 'on' : pointer || !handReady ? 'off' : 'looking',
+    'Your hands');
   const pulse = loading && !modelReady && !p.simulated ? 'loading' : p.state === 'looking' ? 'off' : p.state;
   light('light-pulse', pulse, 'Your pulse');
   $('light-pulse').style.setProperty('--fill', p.fill.toFixed(3));
@@ -323,6 +328,7 @@ function line(now, p) {
     if (gone('dark')) return 'Too dark: face a light';
     if (p.state === 'looking' || gone('face')) return 'Show your face';
     if (view.covered) return 'Your hand hides your face: play beside it';
+    if (!pointer && now - seen.edge < 1200) return 'Keep your whole hand in the picture';
     if (p.weak && p.state === 'reading') return 'Hold still, face a light';
   }
   if (p.state === 'coasting') return p.fill < 1 && p.seconds ? `From memory. Hold still: ${p.seconds} s` : 'From memory. Hold still, face a light';
@@ -382,8 +388,9 @@ function readout(now, p) {
     'Pulse reading': last ? `${f(last.model.bpm)} a minute, SNR ${f(last.model.snrDb)} dB, ${face.windows.good} of ${face.windows.all} windows good${c.haveRate ? `, next beat ± ${f(c.sigmaPhaseMs, 0)} ms` : ''}` : `${Math.round(100 * p.fill)} % of the first window`,
     Settling: heart.rest === null ? 'the first 30 s of beats give your resting rate' : `${f(heart.running)} a minute now, ${f(heart.rest)} at rest, room ${f(heart.settle, 2)}`,
     Shots: `${perf.shots[2]} on the beat, ${perf.shots[1]} near, ${perf.shots[0]} plain; last off by ${perf.offs.slice(-4).map(v => v === null ? '–' : `${v > 0 ? '+' : ''}${Math.round(v)}`).join(', ') || '–'} ms`,
-    'Camera frames': `${f(perf.fps, 0)} per second, ${perf.dropped} of ${perf.frames} dropped, ${perf.yielded} kept from the hands for the face; exposure ${camera.exposure}`,
+    'Camera frames': `${f(perf.fps, 0)} per second, ${perf.dropped} of ${perf.frames} dropped; exposure ${camera.exposure}`,
     'Time per frame': `face ${f(perf.faceMs)} ms, pulse ${f(perf.modelMs)} ms, hands ${f(perf.handMs)} ms`,
+    'Looks for hands': pointer ? 'none: the pointer plays' : `${looks.filter(t => t > now - 1000).length} per second, ${now - handSeenAt < 400 ? 'found' : 'looking'}; ${perf.yielded} frames yielded to the face`,
     'Capture to hand': `${f(perf.lagMs, 0)} ms`,
     'Gesture to sound command': `${f(perf.sendMs, 2)} ms, at most ${f(perf.sendMaxMs, 2)}`,
     'Beats sent ahead by': `${f(perf.lead, 0)} ms at least; ${perf.late} of ${perf.beats} late; output latency ${f(1000 * (sound?.context.outputLatency ?? NaN), 0)} ms`,

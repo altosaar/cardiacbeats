@@ -6,6 +6,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 
 import {handAt} from './synthetic.js';
+import {PULL_MAX} from './hands.js';
 
 const PALM = 1 / 4, CLOSED = 0.12, OPEN = 0.8;
 
@@ -19,7 +20,7 @@ export function pointerHands(stage, onFrame) {
     // Two frames within a millisecond are still two
     const t = last = Math.max(performance.now(), last + 0.01);
     onFrame({t, aspect, hands: [...pointers.values()].map(p =>
-      handAt({x: (p.x - r.left) / r.height, y: (p.y - r.top) / r.height, gap: p.down ? CLOSED : OPEN, palm: PALM, aspect}))});
+      ({...handAt({x: (p.x - r.left) / r.height, y: (p.y - r.top) / r.height, gap: p.down ? CLOSED : OPEN, palm: PALM, aspect}), reach: PULL_MAX}))});
   };
   const put = (e, down) => pointers.set(e.pointerId, {x: e.clientX, y: e.clientY, down});
   stage.addEventListener('pointerdown', e => {

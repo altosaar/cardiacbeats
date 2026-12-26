@@ -26,7 +26,8 @@ node --test heartjuice/heartsling/test/*.test.mjs       # heart, hands, flight, 
 node heartjuice/heartsling/test/page.mjs [--part pointer|camera|picker|phone] [--shots <dir>]
 node heartjuice/heartsling/test/sound.mjs [--part sounds|joins|heart|play|busy|rest|bed] [--out <dir>]   # needs ffmpeg
 node heartjuice/heartsling/test/steady.mjs [--video <y4m> --bpm 82]   # 75 s: does the beat stay with the heart?
-node heartjuice/heartsling/test/hand-video.mjs <in.y4m> <out.y4m> [--place outer|face]   # draws a playing hand into a recording
+node heartjuice/heartsling/test/looks.mjs [--only fast|slow|visit]   # are the hands looked at often enough? Nothing else running
+node heartjuice/heartsling/test/hand-video.mjs <in.y4m> <out.y4m> [--place outer|face|edge|visit] [--palm 0.17]   # draws a playing hand into a recording
 node heartjuice/heartsling/test/page.mjs --person <y4m>                                  # how the pulse and the hands fare in it
 ```
 
@@ -64,7 +65,7 @@ the last 15 s lie from it is a level, −2 to 2, reached over eight beats.
 | You | You hear | You see |
 |---|---|---|
 | pinch | a tick with a rubbery bip | a spark, a pin where you pinched |
-| pull (3 palm widths is full) | a creak rising from E2 to E4 | the band thins; dots show the way |
+| pull (3 palm widths is full; less for a hand so near that it would leave the picture) | a creak rising from E2 to E4 | the band thins; dots show the way |
 | let go | crack, falling whip, thump, whoosh | the band whips back, the spark flies |
 | let go without a pull | plip | the spark drops |
 | hand out of sight for 0.3 s | a sigh | the band sags |
@@ -106,8 +107,10 @@ once; a beat's is stamped with the moment it lands. A stamped message never
 names a band: it speaks to the group of bands and to nodes that are always
 there, so letting go in between breaks nothing.
 
-The face comes first: one frame may wait for its worker, and while that is
-behind the hands get none. The models look at a picture of 480 lines.
+Every frame goes to the face and the hands. The hand worker always takes the
+newest one as soon as it is free. When the face worker already has two
+frames to do, the next is dropped, and the hands give way too, but never
+twice running. The models look at a picture of 480 lines.
 On-beat light is kept small, since the screen lights the face it reads.
 
 ### Timing against the heart
@@ -140,10 +143,34 @@ on it (load 20 to 80).
 | release scripted on a predicted beat | heartshot, 0 ms off |
 | hand message to sound sent | 0.07 to 0.12 ms on average, 2.9 ms at most, once, under load |
 | snap: send to onset | 0 to 4.5 ms; band silent within 22 ms; longest gap 0.4 ms |
-| 20 s of playing at 72 | −14.2 LUFS, true peak −2.5 dBFS |
-| two hands without a pause | −11.3 LUFS, true peak −2.0 dBFS, highest sample −3.0 |
-| the heart alone, no hand up | −30.9 LUFS; without a pulse, silence |
+| 20 s of playing at 72 | −14.3 LUFS, true peak −1.9 dBFS |
+| two hands without a pause | −11.1 LUFS, true peak −2.1 dBFS, highest sample −3.0 |
+| the heart alone, no hand up | −32.7 LUFS; without a pulse, silence |
 | the screen's light over a beat | changes by 0.8 % of white |
+
+### Are the hands seen?
+
+Hands drawn into face 10, load 4 to 10. "Before" is what the owner played
+and found unreliable: a frame went to the hands only if the face worker was
+idle just then. "Slow face" holds that worker's answers back to 36 ms a
+frame, as on a slower machine; without it a frame takes 16 ms here.
+
+| | Looks a second, before | after | Shots flown, before | after |
+|---|---|---|---|---|
+| hand in the outer third | 15 | 24 | 10 of 10 | 10 of 10 |
+| the same, slow face | **1.7** | 23 | **0 of 6** | 6 of 6 |
+| hand near the camera (palm 0.17) | 15 | 23 | 10 of 10 | 10 of 10 |
+| hand drifting half out of the picture | 16 | 26 | 5 of 10 | 6 of 10 |
+| no hand in sight | 16 | 30 | – | – |
+
+- In an earlier slow-face run the old code did not look once in 40 s.
+- A hand is found in every look while it is whole in the picture, and in
+  63 % of looks when it drifts half out: that is still a weak spot, and the
+  page then says so.
+- The face loses 0 of 432 frames; with the slow face 7 to 9 % (it cannot
+  keep up with 30 a second itself), and at 45 ms a frame 26 %.
+- No hand is found, and nothing caught, in 20 s of either face alone.
+- With a hand in view a look takes 39 ms, so some 25 a second is the most.
 
 ### How the pulse reading holds while playing
 
@@ -166,8 +193,10 @@ over once or twice in 40 s. The rate shown wavers by several beats in the
 first ten seconds after the first beat. Both faces are still ones; face 09
 is below the 55–90 a minute the root has validated.
 
-The table was measured before the guards below, except that face 10 with
-the hand beside it was run again with them.
+The table was measured before the guards below and before the hands got
+every frame. Both faces with a hand beside them were run again after both
+changes: 18 of 18 windows good, 82–89 and 44–47, SNR 7.6 and 6.2 dB, 1 and 0
+of 848 frames lost, 12 catches and 12 launches each.
 
 ### Does the beat stay with the heart?
 
@@ -196,13 +225,22 @@ heart's own.
   shadow falls on the face. The drawn hand does neither.
 - Going from memory and back with a real camera: only on a made-up signal.
 - Standing up to quicken the heart: only simulated rates.
-- The drawn hand's pinches read 0.16 to 0.5 palm sizes; the threshold (0.25)
-  is twang's, which its owner played with success.
+- Whether a real pinch reads under the 0.25 palm sizes that catch, at an angle,
+  in poor light or blurred by movement. The threshold is twang's, which
+  its owner played with success. The drawn hand is made to read 0.15 to 0.2;
+  an earlier drawing read 0.2 to 0.65, so launches counted on it meant little.
+- Hands on the owner's machine: its face worker's time per frame is not known.
+  The panel behind the question mark shows it, and the looks for hands.
 - Real cameras: exposure lock, two real devices, unplugging one.
 - The sound by ear: it was tuned by measurement only.
 
 ## Deviations and choices
 
+- A full pull is shortened, down to 1.2 palm widths, so that the whole hand is
+  still in the picture at its end; the mouse keeps its own.
+- A band is held for 0.3 s while its hand is unseen, or its tips are outside
+  the picture; back open after more than 0.15 s, it slackens and nothing flies.
+- Hands are detected from a confidence of 0.4 (twang: 0.5).
 - A near shot neither climbs nor ends a row of heartshots; a drop does nothing.
 - No `sl_ring` or `sl_hum` per band: one of each is always there, silent.
 - `sl_ring` is one tone for all bands, panned to the last one caught.

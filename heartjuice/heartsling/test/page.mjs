@@ -194,7 +194,7 @@ async function pointerPart() {
   await p2.mouse.move(980, 480, {steps: 10}); await p2.waitForTimeout(100);
   const pull = await p2.evaluate(() => window.heartsling.game.held[0]?.band.pull);
   await p2.mouse.up(); await p2.waitForTimeout(40);
-  check('the mouse pulls and lets go', pull > 0.9 && await p2.evaluate(() => window.heartsling.perf.launches) === 1, `${pull?.toFixed(2)} palm widths`);
+  check('the mouse pulls and lets go, as far as ever', pull > 0.9 && pull < 1.3 && await p2.evaluate(() => window.heartsling.perf.launches) === 1, `${pull?.toFixed(2)} palm widths`);
   check('a simulated pulse says so', await p2.evaluate(() => window.heartsling.view.pulse.simulated));
   // Out of sight and back
   const amps = await p2.evaluate(() => {
@@ -222,10 +222,11 @@ async function cameraPart() {
   await ready(page);
   await page.waitForTimeout(2500);
   const reading = await state(page), first = await lightsOf(page), ring = await page.evaluate(() => window.heartsling.heart.phase(performance.now()));
+  check('no hand up: the hands’ light says it is looking', first.HANDS === 'looking', first.HANDS);
   check('reading: the face is seen, the pulse light fills, no ring yet', reading === 'reading' && first.FACE === 'on' && first.PULSE === 'reading' && ring === null, JSON.stringify(first));
   const toy = await page.evaluate(() => window.shoot(null, {wait: 60}));
   check('the toy plays meanwhile', toy?.shot === 0 && toy.off === null);
-  check('the hands’ light is on', (await page.waitForTimeout(100), await lightsOf(page)).HANDS !== undefined);
+  check('with a hand it says found', (await lightsOf(page)).HANDS === 'on');
   await snap(page, '21-reading');
   await page.waitForFunction(() => window.heartsling.heart.n > 0, null, {timeout: 30000});
   await page.waitForTimeout(500);

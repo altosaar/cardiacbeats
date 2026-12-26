@@ -349,7 +349,7 @@ if (single) {
   // The run waits for the burst it follows to have spoken
   const now = single.report.filter(s => s.name !== 'sl_run' && !s.name.includes('level'));
   check('every sound starts within 10 ms of its send', now.every(s => s.onset <= 10), `worst ${Math.max(...now.map(s => s.onset)).toFixed(1)} ms`);
-  check('no clicks as notes ring out', single.report.every(s => s.click < 6), `steepest ${Math.max(...single.report.map(s => s.click)).toFixed(1)} times its surroundings`);
+  check('no clicks as notes ring out', single.report.every(s => s.click < 6), `steepest ${Math.max(...single.report.map(s => s.click)).toFixed(1)} times its surroundings, in ${single.report.reduce((a, s) => s.click > a.click ? s : a).name}`);
   check('the snap is the loudest thing', single.report.every(s => s.name === 'heartshot' || s.name === 'near' || s.loud <= single.report.find(q => q.name === 'sl_snap').loud));
 }
 if (thumps) {

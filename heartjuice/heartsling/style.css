@@ -117,6 +117,8 @@ button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 #lights li[data-state="none"] { display: none; }
 #lights li[data-state="on"], #lights li[data-state="beating"] { color: #fff; }
 #lights li[data-state="on"]::before { background: #5dff8f; border-color: #5dff8f; box-shadow: 0 0 9px #5dff8f; }
+#lights li[data-state="looking"]::before { border: 2px dashed rgb(255 255 255 / 0.8); animation: turn 4s linear infinite; }
+#lights li[data-state="looking"]::after { content: "looking"; margin-left: 7px; font-weight: 400; letter-spacing: 0; }
 #lights li[data-state="beating"]::before { background: var(--hot); border-color: var(--hot); box-shadow: 0 0 9px var(--hot); }
 #lights li[data-state="reading"] { color: #fff; }
 #lights li[data-state="reading"]::before { border-color: transparent; background: conic-gradient(var(--hot) calc(var(--fill) * 1turn), rgb(255 255 255 / 0.3) 0); }

@@ -17,8 +17,7 @@
 
 import {Pipeline} from '../../../src/pipeline.js';
 import {LENGTH} from '../../../src/window.js';
-import {FS, analyse} from '../../../src/signal.js';
-import {judge} from '../../../src/beats.js';
+import {FS} from '../../../src/signal.js';
 
 const clamp = (v, lo = 0, hi = 1) => Math.min(hi, Math.max(lo, v));
 const FACE_MS = 600;             // without a sample of a face for this long: no face
@@ -27,23 +26,17 @@ const SLEW = 1.5;               // BPM a second: standing up does about this
 const FIRST_LEAD_MS = 200, FIRST_LEAD_MOST_MS = 350;
 const SCRIPT_AHEAD_MS = 400;     // as the beat filter's look-ahead
 
-// The root's pipeline, held to the rate it measures. There the kick clock may
-// stray 30 % from the last good window's rate, and beats of windows that
-// failed the gate still pull at it: harmless for a kick, but here the whole
-// band would speed up with a heart that did not. So 10 %, and a failed window
-// is not heard: the beats go on at the last rate. Measured on recorded people
-// (test/recordings.mjs; README)
+// The root's pipeline, held nearer the rate it measures. There the kick clock
+// may stray 30 % from the last good window's rate: harmless for a kick, but
+// here the whole band would speed up with a heart that did not. So 10 %.
+// Windows that fail the gate are still heard, as in the root: ignoring them
+// made the longest runs at a wrong rate longer (test/guard-on-root.mjs; README)
 const PRIOR_RANGE = 0.1;
 class SteadyPipeline extends Pipeline {
   constructor({strict = true, ...options} = {}) {
     super({...options, filter: strict ? {priorRange: PRIOR_RANGE} : {}});
-    this.strict = strict;
   }
   update() {
-    if (this.strict) {
-      const model = analyse(this.win.modelSignal()), gate = judge(model);
-      if (!gate.good) { this.last = {model, gate, tEnd: this.win.t.at(-1)}; return; }
-    }
     super.update();
     if (this.last.gate.good) this.rate = this.last.model.bpm;
   }

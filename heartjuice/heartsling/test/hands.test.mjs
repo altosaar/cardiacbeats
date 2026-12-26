@@ -25,7 +25,7 @@ test('the stage shows the picture mirrored and cut as object-fit: cover does', (
 });
 
 test('pinch, pull 2 palm widths in 0.5 s, let go: one catch, a rising band, one launch in its own frame, one spark', () => {
-  const game = new Game(ASPECT), poses = shot({dy: 2}), events = run(poses, game);
+  const game = new Game(ASPECT), poses = shot({dy: 2, y: 0.2}), events = run(poses, game);
   assert.equal(of(events, 'catch').length, 1);
   assert.equal(of(events, 'launch').length, 1);
   assert.equal(game.flight.sparks.length, 1);
@@ -45,7 +45,7 @@ test('the smoothed pull is near the hand while it moves', () => {
 });
 
 test('distance from the camera does not matter', () => {
-  for (const palm of [0.05, 0.1, 0.16]) {
+  for (const palm of [0.05, 0.1, 0.13]) {
     const l = of(run(shot({palm, dy: 2.5, y: 0.3})), 'launch')[0];
     assert.ok(Math.abs(l.pull - 2.5) < 0.05);
   }
@@ -159,4 +159,27 @@ test('One Euro: steady when still, near when moving', () => {
   let far = 0;
   for (let i = 0; i < 300; i++) { const v = still.push(i * 33, 2 + 0.06 * (r() - 0.5)); if (i > 20) far = Math.max(far, Math.abs(v - 2)); }
   assert.ok(far < 0.03, `${far}`);
+});
+
+test('a full pull ends with the whole hand still in the picture, near the camera or far', () => {
+  for (const palm of [0.08, 0.12, 0.17, 0.2]) for (const y of [0.2, 0.35]) {
+    const hands = new Hands(), at = (t, gap, y) => hands.push(t, frame([{x: 1.4, y, gap, palm}]), ASPECT);
+    at(0, 0.8, y); at(33, 0.1, y);
+    let end = y, t = 33, pull = 0;
+    while (pull < 2.99 && end < 1.5) pull = at(t += 33, 0.1, end += 0.004).find(e => e.type === 'pull').raw;
+    // The wrist hangs 2.4 palm widths under the tips; the shortest pull is 1.2
+    assert.ok(end + 2.4 * palm < Math.max(1.05, y + 3.7 * palm), `palm ${palm} from ${y}: tips at ${end}`);
+    if (palm <= 0.12) assert.ok(Math.abs(end - y - 3 * palm) < 0.02);
+  }
+});
+
+test('0.2 s unseen at the edge, or tips out of the picture there: the band holds, nothing fires', () => {
+  const hands = new Hands(), p = (y, gap = 0.12) => frame([{x: 1.4, y, gap, palm: PALM}]);
+  hands.push(0, p(0.4, 0.8), ASPECT); hands.push(33, p(0.4), ASPECT); hands.push(66, p(0.6), ASPECT);
+  for (const t of [100, 133, 166, 200]) assert.deepEqual(hands.push(t, frame([]), ASPECT), []);
+  assert.deepEqual(hands.push(260, p(0.62), ASPECT).map(e => e.type), ['pull']);
+  // The model guesses at tips it cannot see, and may guess them open
+  assert.deepEqual(hands.push(293, p(1.04, 0.8), ASPECT), []);
+  assert.deepEqual(hands.push(326, p(0.63), ASPECT).map(e => e.type), ['pull']);
+  assert.deepEqual(hands.push(359, p(0.63, 0.7), ASPECT).map(e => e.type), ['launch']);
 });

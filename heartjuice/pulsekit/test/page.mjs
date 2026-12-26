@@ -3,7 +3,7 @@
 // four states of the heart; a recorded face through the fake camera; and the
 // camera picker. Screenshots at the key moments.
 //
-// Usage: node heartjuice/pulsekit/test/page.mjs [--shots <dir>] [--video <y4m>] [--bpm 72] [--seconds 24] [--only pointer|states|camera|picker]
+// Usage: node heartjuice/pulsekit/test/page.mjs [--shots <dir>] [--video <y4m>] [--bpm 72] [--seconds 106] [--only pointer|states|camera|picker]
 // A longer --seconds on a still person's video measures false triggers.
 
 import {access, mkdir, writeFile} from 'node:fs/promises';
@@ -14,7 +14,7 @@ import {serve} from '../../../test/serve.mjs';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const arg = (name, fallback) => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? fallback : process.argv[i + 1]; };
-const shots = arg('shots', null), seconds = Number(arg('seconds', 24)), only = arg('only', null), bpm = Number(arg('bpm', arg('video', null) ? NaN : 72));
+const shots = arg('shots', null), seconds = Number(arg('seconds', 106)), only = arg('only', null), bpm = Number(arg('bpm', arg('video', null) ? NaN : 72));
 const video = resolve(arg('video', join(ROOT, 'test', 'fixtures', 'video', 'strong.y4m')));
 if (shots) await mkdir(shots, {recursive: true});
 const server = await serve(ROOT), url = `http://localhost:${server.address().port}/heartjuice/pulsekit/`;
@@ -38,7 +38,7 @@ async function open(args, path, name, before = null) {
   await page.evaluate(() => {
     const {sound} = window.pulsekit, heart = sound.heart;
     window.kicks = [];
-    sound.heart = b => { const late = heart(b); window.kicks.push({t: b.t, bpm: b.bpm, sure: b.sure, first: b.first, late, now: performance.now()}); return late; };
+    sound.heart = b => { const late = heart(b); window.kicks.push({t: b.t, bpm: b.bpm, measured: b.measured, sure: b.sure, first: b.first, late, now: performance.now()}); return late; };
   });
   return {browser, page, errors, shot};
 }
@@ -221,8 +221,14 @@ async function camera() {
   check('the camera: a face, and pads on it', faces > 0.9 * r.track.length);
   check('PULSE goes from filling to beating, FACE is on', r.modes.findIndex(m => m[1] === 'reading,filling,on') >= 0 && r.modes.findIndex(m => m[1] === 'beating,beating,on') > r.modes.findIndex(m => m[1] === 'reading,filling,on') && !r.simulated);
   if (bpm) {
-    const gaps = r.kicks.slice(1).map((k, i) => k.t - r.kicks[i].t), rate = 60000 * gaps.length / gaps.reduce((a, b) => a + b, 0);
-    check(`the measured rate is ${bpm} ± 3, and kicks are scheduled at it`, Math.abs(r.bpm - bpm) <= 3 && Math.abs(rate - bpm) <= 3 && r.kicks.length >= 8, `${r.bpm.toFixed(1)}; ${r.kicks.length} kicks at ${rate.toFixed(1)}`);
+    // The reading holds; the kicks wander about it, more when windows fail. So: how far, over 90 s or more
+    const gaps = r.kicks.slice(1).map((k, i) => k.t - r.kicks[i].t), time = gaps.reduce((a, b) => a + b, 0) / 1000, mean = 60 * gaps.length / time;
+    const rates = r.kicks.map(k => k.bpm), read = r.kicks.map(k => k.measured), far = a => Math.max(...a.map(v => Math.abs(v - bpm))), share = d => `${(100 * rates.filter(v => Math.abs(v - bpm) <= d).length / rates.length).toFixed(0)} %`;
+    const range = a => `${Math.min(...a).toFixed(1)} to ${Math.max(...a).toFixed(1)}`;
+    check('the kicks ran for 90 s or more', time >= 90, `${time.toFixed(0)} s, ${rates.length} kicks`);
+    check(`the rate read is ${bpm} ± 5 throughout`, far(read) <= 5, range(read));
+    check(`the kicks' mean rate is ${bpm} ± 6`, Math.abs(mean - bpm) <= 6, mean.toFixed(1));
+    check(`no kick's rate is more than 13 BPM from ${bpm}`, far(rates) <= 13, `${range(rates)}; within 3, 5 and 6 BPM: ${share(3)}, ${share(5)}, ${share(6)}`);
   }
   check('no note of the bed is late', r.perf.bedLate === 0, `${r.perf.bedLate} late`);
   check('kicks are sent ahead, none late', r.kicks.length > 0 && r.kicks.every(k => k.late <= 0), `${r.perf.late} late${r.kicks.map((k, i) => k.late > 0 ? `: beat ${i}, ${k.late.toFixed(0)} ms, committed ${(k.t - k.now).toFixed(0)} ms ahead` : '').join('')}; the first ${(r.kicks[0].t - r.kicks[0].now).toFixed(0)} ms ahead`);

@@ -6,8 +6,10 @@
 //   gap between the tips   in palm sizes: the palm's length or its width,
 //                          whichever is larger. Tips that touch read about
 //                          0.2, a relaxed open hand 0.5 and more
-//   pull                   in palm widths (index knuckle to little finger's
-//                          knuckle), as seen on the picture where the hand is
+//   pull                   3 is full: 3 palm widths (index knuckle to little
+//                          finger's knuckle, as seen where the hand is), or
+//                          less for a hand so near that it would leave the
+//                          picture first (reach)
 //
 // Places are in picture units: the stage's height is 1, x runs from 0 to
 // the stage's aspect, left to right on the mirrored picture.
@@ -23,7 +25,8 @@ const BLINK_MS = 150;             // a hand looked for and not found, back after
                                   // open: when it let go was not seen, so no launch
 const APART = 0.1;                // the index tip is nearer the thumb than any other tip by this: a fist is not a pinch
 const NEAR_FROM = 0.6;            // the cue before a catch begins at this gap
-export const PULL_MAX = 3, PULL_MIN = 0.3, STRAIN = 2.4, STRAIN_OFF = 2.28;   // palm widths
+export const PULL_MAX = 3, PULL_MIN = 0.3, STRAIN = 2.4, STRAIN_OFF = 2.28;
+const HAND_BELOW = 2.2, REACH_MIN = 1.2;   // palm widths: how far a hand reaches below its pinched tips; the shortest full pull
 const BETWEEN_MS = 100;           // frames further apart than this say nothing about when between them the tips parted
 const SPEED_FULL = 4.5;             // palm widths a second: a band stretched this fast speaks at its loudest
 const SAME_HAND = 0.45;           // picture heights: a wrist this near one of the frame before may be the same hand
@@ -61,7 +64,7 @@ const spread = pts => {
 // What one hand of one frame says: {x, y} the point between the tips,
 // thumb, index, wrist: on the stage; gap (palm sizes); index: whether it is
 // the index finger at the thumb; palm: the palm's width in picture units
-export function readHand({landmarks, world}, aspect, stage) {
+export function readHand({landmarks, world, reach}, aspect, stage) {
   const seen = landmarks.map(p => toStage(p, aspect, stage));
   // Without world landmarks, the picture's own stand in, in units of its height
   const w = world ?? landmarks.map(p => ({x: p.x * aspect, y: p.y, z: (p.z ?? 0) * aspect}));
@@ -73,8 +76,16 @@ export function readHand({landmarks, world}, aspect, stage) {
     // The picture's scale from all landmarks at once, so that turning the hand does not shrink its palm
     palm: d3(w, INDEX_MCP, PINKY_MCP) * spread(seen) / (spread(w) || 1e-6),
     points: seen,
+    reach,                        // the pointer's own: it has no wrist to leave the picture
+    // Its wrist or a knuckle is well outside the picture: the model is about to lose it
+    leaving: [WRIST, INDEX_MCP, MIDDLE_MCP, PINKY_MCP].some(i => { const p = landmarks[i]; return p.x < -0.02 || p.x > 1.02 || p.y > 1.08; }),
+    // A tip outside the picture is the model's guess: it says nothing about letting go
+    cut: [THUMB_TIP, INDEX_TIP].some(i => { const p = landmarks[i]; return p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1; }),
   };
 }
+
+// A full pull from here, in palm widths: the whole hand is still in the picture at its end
+const reachFrom = h => clamp((1 - h.y) / h.palm - HAND_BELOW, REACH_MIN, PULL_MAX);
 
 let ids = 0;
 
@@ -111,7 +122,7 @@ export class Hand {
       this.releasedAt = t;
       this.armed = h.gap >= ARM;
       if (unseen > BLINK_MS) return [this.#event('sigh', {x: b.x, y: b.y, ax: b.ax, ay: b.ay, pull: b.pull})];
-      if (pull < PULL_MIN) return [this.#event('drop', {x: h.x, y: h.y})];
+      if (pull * b.reach / PULL_MAX < PULL_MIN) return [this.#event('drop', {x: h.x, y: h.y})];
       return [this.#event('launch', {pull, at: t - this.#ago(was, h, since), x: h.x, y: h.y, ax: b.ax, ay: b.ay})];
     }
     if (b) {
@@ -129,7 +140,7 @@ export class Hand {
     else if (this.armed && h.gap < CATCH && h.indexPinch && t - this.releasedAt >= RECATCH_MS) {
       this.armed = false;
       this.band = {ax: h.x, ay: h.y, x: h.x, y: h.y, pull: 0, speed: 0, strain: false, since: t,
-        palm: h.palm, palmF: new OneEuro(0.8, 0.5), pullF: new OneEuro(2.5, 0.9)};
+        palm: h.palm, reach: h.reach ?? reachFrom(h), palmF: new OneEuro(0.8, 0.5), pullF: new OneEuro(2.5, 0.9)};
       this.band.palmF.push(t, h.palm);
       this.band.pullF.push(t, 0);
       events.push(this.#event('catch', {x: h.x, y: h.y}));
@@ -149,7 +160,7 @@ export class Hand {
   #ago(was, h, since) {
     return was && was.gap < RELEASE && since < BETWEEN_MS ? since * (h.gap - RELEASE) / (h.gap - was.gap) : 0;
   }
-  #pull(b, h) { return clamp(Math.hypot(h.x - b.ax, h.y - b.ay) / b.palm, 0, PULL_MAX); }
+  #pull(b, h) { return clamp(Math.hypot(h.x - b.ax, h.y - b.ay) / b.palm * PULL_MAX / b.reach, 0, PULL_MAX); }
   #event(type, e) { return {type, hand: this.id, ...e}; }
 }
 
@@ -178,6 +189,8 @@ export class Hands {
     for (const {hand, h} of pairs) {
       if (taken.has(hand) || taken.has(h)) continue;
       taken.add(hand).add(h);
+      // As if it had not been seen: the band is held on to for LOST_MS
+      if (hand.band && h.cut) { hand.missed = true; continue; }
       events.push(...hand.push(t, h));
     }
     for (const hand of this.hands) if (!taken.has(hand)) hand.missed = true;
