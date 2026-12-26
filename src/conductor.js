@@ -21,6 +21,10 @@ const RELEASE_FROM = 0.38;       // tension that is worth letting go of
 const BLOOM_S = 12;              // how long the hall stays open after
 const TURN_MS = 400;              // between chords that answer a movement at once
 const TURN_GLIDE_S = 0.35;
+// The notes that answer the body's movement (the arpeggio, the gestures'
+// figures) are set back from the kick, the bells and the cymbals: a slower
+// attack, and a low pass at CUT times the note's pitch (cb_pluck)
+export const SOFT = Object.freeze({attack: 0.03, cut: 1.8});
 const LEAD_MS = 120;             // between the three notes that lead into the first kick
 
 export class Conductor {
@@ -128,7 +132,7 @@ export class Conductor {
       const midi = tones[at < tones.length ? at : cycle - at];
       out.push({kind: 'pluck', t: tPlay + k * period / parts, midi, amp: (0.11 + 0.1 * density) * (0.75 + 0.5 * this.random()),
         pan: (0.25 + 0.6 * g.spread) * Math.sin(this.step * 1.9), tone: clamp(0.3 + 0.5 * g.motion + 0.2 * g.near),
-        decay: 1.1 - 0.5 * density});
+        decay: 1.1 - 0.5 * density, ...SOFT});
     }
     return out;
   }
@@ -170,7 +174,7 @@ export class Conductor {
   gesture(kind, t, g) {
     const chord = this.turn(t, g);
     const tones = (lo, hi) => this.harmony.tones(lo, hi);
-    const pluck = (midi, i, more) => ({kind: 'pluck', t: t + 60 * i, midi, amp: 0.14, pan: 0, tone: 0.6, decay: 1, ...more});
+    const pluck = (midi, i, more) => ({kind: 'pluck', t: t + 60 * i, midi, amp: 0.14, pan: 0, tone: 0.6, decay: 1, ...SOFT, ...more});
     const figure = {
       // Hands by the head: two bright notes, high
       near: () => tones(79, 96).slice(0, 2).map((m, i) => pluck(m, i, {tone: 0.85, pan: i ? 0.4 : -0.4})),

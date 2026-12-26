@@ -32,6 +32,19 @@ test('gestures: hands by the head, overhead, and out of the picture', () => {
   assert.ok(up.raised > 0.95 && up.near < 0.1, JSON.stringify(up));
   const lap = person({left: [0.1, 0.95], right: [-0.1, 0.95]});
   assert.ok(lap.near === 0 && lap.raised === 0, JSON.stringify(lap));
+  // A person close to the camera, head 0.55 shoulder widths over the shoulders: a hand on the chest is
+  // as near the head as one on the cheek, and is not by the head
+  const close = (hand, visibility = 1) => {
+    const lm = Array.from({length: 33}, () => ({x: 0.5, y: 0.5, visibility: 0}));
+    const put = (i, x, y, v = 1) => { lm[i] = {x: 0.5 + x / (4 / 3), y, visibility: v}; };
+    put(0, 0, 0.32); put(7, 0.08, 0.3); put(8, -0.08, 0.3); put(11, 0.3, 0.63); put(12, -0.3, 0.63);
+    put(15, ...hand, visibility); put(19, ...hand, visibility);
+    return poseFeatures(lm, 4 / 3);
+  };
+  assert.equal(close([0.05, 0.7]).near, 0, 'on the chest');
+  assert.equal(close([0.2, 0.64]).near, 0, 'on the shoulder');
+  assert.ok(close([0.15, 0.42]).each.near[0] > 0.9, 'on the cheek');
+  assert.equal(close([0.15, 0.42], 0.6).hands[0], null, 'a wrist the model is not sure of');
   assert.equal(poseFeatures(Array.from({length: 33}, () => ({x: 0, y: 0, visibility: 0})), 1), null);
 });
 
@@ -67,10 +80,12 @@ test('gestures: eyebrows against your own resting face, not moved by blinks', ()
     };
     assert.ok(Math.abs(run(5, rest)) < 0.01);
     g.take();
-    g.brow({up: rest.up + 0.45, down: 0}, false, 0.033);
-    assert.deepEqual(g.take(), ['brow'], 'noted on the frame the eyebrows go up');
-    assert.ok(run(1, {up: rest.up + 0.45, down: 0}) > 0.9 && g.flashes === 1, 'raised');
-    assert.ok(run(4, {up: rest.up + 0.45, down: 0}) > 0.8 && g.flashes === 1, 'held, one flash');
+    g.brow({up: rest.up + 0.5, down: 0}, false, 0.033);
+    assert.deepEqual(g.take(), [], 'one frame is not yet a raise');
+    g.brow({up: rest.up + 0.5, down: 0}, false, 0.033);
+    assert.deepEqual(g.take(), ['brow'], 'noted on the second frame the eyebrows are up');
+    assert.ok(run(1, {up: rest.up + 0.5, down: 0}) > 0.9 && g.flashes === 1, 'raised');
+    assert.ok(run(4, {up: rest.up + 0.5, down: 0}) > 0.8 && g.flashes === 1, 'held, one flash');
     assert.ok(Math.abs(run(4, rest)) < 0.05, 'back to rest');
     run(0.2, {up: rest.up, down: rest.down + 0.5}, true);
     assert.ok(Math.abs(g.value.brow) < 0.05, 'a blink');
@@ -79,12 +94,33 @@ test('gestures: eyebrows against your own resting face, not moved by blinks', ()
     // Eyes kept closed: the lids move the scores, the brows are still read
     const lids = {up: rest.up + 0.1, down: rest.down + 0.3};
     assert.ok(Math.abs(run(2, lids, true)) < 0.05, 'eyes closed, brows at rest');
-    assert.ok(run(1, {up: lids.up + 0.45, down: lids.down}, true) > 0.9, 'raised with the eyes closed');
+    assert.ok(run(1, {up: lids.up + 0.5, down: lids.down}, true) > 0.9, 'raised with the eyes closed');
     assert.ok(Math.abs(run(4, lids, true)) < 0.05, 'and back');
     assert.ok(Math.abs(run(1, rest)) < 0.05, 'eyes open again');
     run(3, null);
     assert.ok(Math.abs(g.value.brow) < 0.05, 'no face');
   }
+});
+
+test('gestures: a resting face whose brow scores wander does not raise its eyebrows; a real raise still does', () => {
+  // Rest at 0.3, straying by 0.1 or so, with a jump of 0.3 for one frame every 2 s and slow swells of 0.2
+  let seed = 7;
+  const rand = () => (seed = (seed * 16807) % 2147483647) / 2147483647 - 0.5;
+  const g = new Gestures();
+  let k = 0;
+  const run = (s, more = 0) => {
+    for (const end = k + 30 * s; k < end; k++) {
+      g.brow({up: 0.3 + 0.2 * rand() + 0.2 * Math.max(0, Math.sin(k / 70)) + (k % 60 === 30 ? 0.3 : 0) + more, down: 0.1}, false, 1 / 30);
+      g.step(k * 1000 / 30);
+    }
+  };
+  run(120);
+  assert.equal(g.flashes, 0, `${g.flashes} raises at rest`);
+  run(1, 0.7);
+  assert.equal(g.flashes, 1, 'raised');
+  run(3);
+  run(1, 0.7);
+  assert.equal(g.flashes, 2, 'and again');
 });
 
 test('harmony: every chord is in its key, clean, in range, and reached by small steps', () => {

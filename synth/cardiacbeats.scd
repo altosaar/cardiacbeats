@@ -128,13 +128,16 @@ write.(\cb_crash, { |amp = 0.175, pan = 0, decay = 5, crunch = 0.45, wet = 0.5|
   Out.ar(send, sig * wet);
 });
 
-// The arpeggio: a soft kalimba-like pluck
-write.(\cb_pluck, { |midi = 72, amp = 0.12, pan = 0, tone = 0.5, decay = 0.7, wet = 0.35|
+// The arpeggio: a soft kalimba-like pluck. attack (s) and cut (a low pass
+// at cut times the note's pitch) set it back: the notes that answer the
+// body's movement come in slower and duller than the bells, the cymbals
+// and the kick (src/conductor.js SOFT); the defaults leave it as struck
+write.(\cb_pluck, { |midi = 72, amp = 0.12, pan = 0, tone = 0.5, decay = 0.7, wet = 0.35, attack = 0.002, cut = 40|
   var hz = midi.midicps;
-  var env = EnvGen.ar(Env.perc(0.002, decay, 1, -5), doneAction: 2);
-  var tine = SinOsc.ar(hz * 4.02) * EnvGen.ar(Env.perc(0.001, 0.05 + (0.12 * tone), 1, -5)) * tone.linlin(0, 1, 0.12, 0.6);
+  var env = EnvGen.ar(Env.perc(attack, decay, 1, -5), doneAction: 2);
+  var tine = SinOsc.ar(hz * 4.02) * EnvGen.ar(Env.perc(attack / 2, 0.05 + (0.12 * tone), 1, -5)) * tone.linlin(0, 1, 0.12, 0.6);
   var sig = SinOsc.ar(hz + (SinOsc.ar(hz * 2) * hz * tone * env.squared)) + tine;
-  var st = Pan2.ar(sig * env * amp, pan);
+  var st = Pan2.ar(LPF.ar(sig, (hz * cut).clip(200, 18000)) * env * amp, pan);
   Out.ar(mix, st);
   Out.ar(send, st * wet);
 });

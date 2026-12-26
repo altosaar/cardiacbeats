@@ -76,7 +76,8 @@ function process(bitmap, t) {
   for (const c of found.faceBlendshapes[0].categories) if (SCORES.includes(c.categoryName)) score[c.categoryName] = c.score;
   const eyes = {left: 1 - score.eyeBlinkLeft, right: 1 - score.eyeBlinkRight};
   // Raised by the inner or the outer ends, whichever is higher; drawn down in a frown
-  const brows = {up: Math.max(score.browInnerUp, (score.browOuterUpLeft + score.browOuterUpRight) / 2),
+  // Raised eyebrows go up along their length: the inner and the outer scores together, not whichever is higher
+  const brows = {up: (score.browInnerUp + (score.browOuterUpLeft + score.browOuterUpRight) / 2) / 2,
     down: (score.browDownLeft + score.browDownRight) / 2};
   const d = (a, b) => Math.hypot((face[a].x - face[b].x) * w, (face[a].y - face[b].y) * h);
   const mar = d(MOUTH[0], MOUTH[1]) / d(MOUTH[2], MOUTH[3]);    // lip gap / mouth width

@@ -159,6 +159,16 @@ test('pinch: a closed hand, a jittering open hand and a slowly closing one that 
   for (const [t, g] of [[0, 0.8], [33, 0.5], [1500, 0.2], [1533, 0.2], [1566, 0.2]]) assert.equal(d.push(t, g), null);
 });
 
+test('pinch: a gap that jumps for one frame is not a fall; the index finger must be at the thumb as the tips meet and after', () => {
+  // Closed at 0.3, and every 400 ms one frame reads 0.5
+  assert.deepEqual(pinches(t => Math.round(t * 30 / 1000) % 12 === 6 ? 0.5 : 0.3, {noise: 0.005}), []);
+  // A pinch whose index finger is at the thumb on the frame the tips meet only
+  const d = new PinchDetector(), gap = pinching(0.7, 0.2);
+  let n = 0;
+  for (let t = 0, k = 0; t < 5000; t += 1000 / 30, k++) n += d.push(t, gap(t), k % 2 === 0) !== null;
+  assert.equal(n, 0);
+});
+
 test('pinch gap: in palm sizes, whatever the frame shape', () => {
   const lm = Array.from({length: 21}, () => ({x: 0.5, y: 0.5}));
   lm[0] = {x: 0.5, y: 0.7}; lm[9] = {x: 0.5, y: 0.5};          // palm 0.2 of the height
@@ -188,6 +198,12 @@ test('fingers apart: from side by side to a splayed hand, whatever the thumb doe
   const neck = hand(0.2, 0.15);
   neck[4] = {x: 0.52, y: 0.3};                // the thumb between index and middle
   assert.equal(indexPinch(neck), false);
+  // The thumb lying along the index finger, its tip nearer a knuckle than the fingertip: not tip to tip
+  const along = hand(0.2, 0.15);
+  along[6] = {x: 0.48, y: 0.32};
+  assert.equal(indexPinch(along), false);
+  along[6] = {x: 0.5, y: 0.4};
+  assert.equal(indexPinch(along), true, 'the knuckle farther than the tip');
 });
 
 test('pinch: only with the index finger at the thumb', () => {
@@ -219,7 +235,7 @@ test('hands: two hands followed by where they are, whatever order they come in; 
   }
   assert.equal(found.length, 6);
   assert.ok(found.every(p => Math.abs(p.x - 0.27) < 0.05), 'at the pinching hand');
-  assert.deepEqual(hands.push(6000, [], [], 4 / 3), {touches: [], pinches: [], spreads: [], spread: null, gap: null});
+  assert.deepEqual(hands.push(6000, [], [], 4 / 3), {touches: [], pinches: [], spreads: [], spread: null, gap: null, index: null});
 });
 
 test('hands: the fingers of each hand go apart on their own', () => {

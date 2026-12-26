@@ -18,6 +18,12 @@
 // MediaPipe pose landmarks
 const NOSE = 0, EARS = [7, 8], SHOULDERS = [11, 12], WRISTS = [15, 16], INDEXES = [19, 20];
 const VISIBLE = 0.5;
+// A wrist the pose model is less sure of than this is not a hand: with the hands out of the picture it
+// puts them on the chest, half sure
+const HAND_VISIBLE = 0.7;
+// By the head is above the shoulders: a hand counts in full this many shoulder widths above their line
+// (the chin), and not at all on it or under it (the chest)
+const NEAR_ABOVE = 0.2;
 export const REST = Object.freeze({near: 0, raised: 0, spread: 0.3, lean: 0, motion: 0, brow: 0});
 // Seconds to follow a gesture, and to let go of it
 const ATTACK_S = {near: 0.15, raised: 0.15, spread: 0.15, lean: 0.3, motion: 0.12, brow: 0.05};
@@ -30,7 +36,14 @@ const MOTION_FULL = 9;           // mean grey-level change per frame pair above 
 // the mean of the first seconds, then relearned slowly, slower while the
 // brows are away from it
 const BROW_BASE_S = 20, BROW_HELD_S = 90;
-const BROW_UP = [0.1, 0.4], BROW_DOWN = [0.18, 0.45];   // above rest: where it starts and is full
+const BROW_UP = [0.15, 0.45], BROW_DOWN = [0.18, 0.45];   // above rest: where it starts and is full
+// A face at rest is not still: its brow scores wander, more on some faces
+// than on others. How far they stray from rest is learned with the rest
+// (dev, the mean distance), and eyebrows only start to count as raised
+// BROW_NOISE times that above rest, where that is more than BROW_UP's
+// start (and at most BROW_NOISE_MOST, so that they can still be raised)
+const BROW_NOISE = 3, BROW_NOISE_MOST = 0.4;
+const BROW_SURE_S = 0.06;        // the eyebrows have gone up once they are up this long: two frames, not one
 // A gesture's onset, for an answer at once (conductor.js gesture, the
 // page's sprites): its target, unsmoothed, going over the first value;
 // armed again under the second
@@ -53,10 +66,10 @@ export function poseFeatures(lm, aspect) {
   if (width < 0.03) return null;
   const head = EARS.every(seen) ? mean(p(EARS[0]), p(EARS[1])) : p(NOSE), line = (l.y + r.y) / 2;
   const inFrame = i => lm[i].x > -0.05 && lm[i].x < 1.05 && lm[i].y > -0.05 && lm[i].y < 1.02;
-  const hands = WRISTS.map((w, k) => seen(w) && inFrame(w) ? mean(p(w), p(INDEXES[k])) : null);
+  const hands = WRISTS.map((w, k) => (lm[w].visibility ?? 1) >= HAND_VISIBLE && inFrame(w) ? mean(p(w), p(INDEXES[k])) : null);
   const each = f => hands.map(h => h ? f(h) : 0);
   const both = ([a, b]) => clamp(0.65 * Math.max(a, b) + 0.35 * Math.min(a, b));
-  const near = each(h => smooth(1 - ramp(Math.hypot(h.x - head.x, h.y - head.y) / width, 0.5, 1.05)));
+  const near = each(h => smooth(1 - ramp(Math.hypot(h.x - head.x, h.y - head.y) / width, 0.5, 1.05)) * ramp((line - h.y) / width, 0, NEAR_ABOVE));
   const raised = each(h => ramp((line - h.y) / width, 0, 1.3));
   return {
     near: both(near),
@@ -73,7 +86,8 @@ export class Gestures {
     this.base = null;            // usual face height
     this.floor = null;           // the picture's change when nothing moves
     this.t = null;
-    this.brows = null;           // resting {up, down, s: seconds seen}
+    this.brows = null;           // resting {up, down, dev: how far up strays from it, s: seconds seen}
+    this.browUpS = 0;            // how long the eyebrows have been over the onset
     this.closedS = 0;            // how long the eyes have been closed
     this.open = null;            // the last scores with the eyes open
     this.lids = null;            // what closed lids add to the scores
@@ -114,20 +128,24 @@ export class Gestures {
   // followed again, less what the lids added: the scores' step from the
   // last open frame to the end of the hold
   brow(scores, closed, dtS = 1 / 30) {
-    if (!scores) { this.target.brow = 0; this.closedS = 0; return; }
+    if (!scores) { this.target.brow = 0; this.closedS = this.browUpS = 0; return; }
     this.closedS = closed ? this.closedS + dtS : 0;
     if (!closed) [this.open, this.lids] = [scores, null];
     else if (this.closedS < BLINK_HOLD_S) return;
     else this.lids ??= this.open ? {up: scores.up - this.open.up, down: scores.down - this.open.down} : {up: 0, down: 0};
     if (this.lids) scores = {up: scores.up - this.lids.up, down: scores.down - this.lids.down};
-    const r = this.brows ??= {...scores, s: 0};
+    const r = this.brows ??= {...scores, dev: 0, s: 0};
     r.s += dtS;
-    const v = ramp(scores.up - r.up, ...BROW_UP) - ramp(scores.down - r.down, ...BROW_DOWN);
+    const from = Math.max(BROW_UP[0], Math.min(BROW_NOISE_MOST, BROW_NOISE * r.dev));
+    const v = ramp(scores.up - r.up, from, from + BROW_UP[1] - BROW_UP[0]) - ramp(scores.down - r.down, ...BROW_DOWN);
     const a = Math.min(1, dtS / (v && r.s > 1 ? BROW_HELD_S : Math.min(r.s, BROW_BASE_S)));
+    r.dev += (Math.abs(scores.up - r.up) - r.dev) * a;
     r.up += (scores.up - r.up) * a;
     r.down += (scores.down - r.down) * a;
     this.target.brow = r.s < 1 ? 0 : v;
-    this.onset('brow', this.target.brow);
+    // One frame over the onset is not yet a raise
+    this.browUpS = this.target.brow > ONSET.brow[0] ? this.browUpS + dtS : 0;
+    this.onset('brow', this.browUpS > 0 && this.browUpS < BROW_SURE_S ? ONSET.brow[0] : this.target.brow);
     this.onset('frown', -this.target.brow);
   }
 
