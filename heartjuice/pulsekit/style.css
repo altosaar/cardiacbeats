@@ -1,0 +1,56 @@
+:root {
+  --ink: #120b1a;
+  --paper: #fff6ea;
+  --hot: #ff3b5c;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+html, body { height: 100%; background: var(--ink); overflow: hidden; }
+body { font: 700 17px/1.4 ui-rounded, "SF Pro Rounded", "Arial Rounded MT Bold", system-ui, sans-serif; color: var(--paper); }
+#stage { position: fixed; inset: 0; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
+/* A little larger than the window: the first beat bumps it down without a gap */
+#picture { position: absolute; inset: -8px; will-change: transform; }
+#video, #canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+#video { object-fit: cover; transform: scaleX(-1); }
+#intro { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 22px;
+  padding: 24px; text-align: center; }
+h1 { font-size: clamp(54px, 13vmin, 130px); line-height: 1; letter-spacing: -0.04em; }
+#start { font: inherit; font-size: clamp(28px, 6vmin, 52px); padding: 0.45em 1.3em; color: var(--ink); background: var(--hot); border: 0;
+  border-radius: 999px; box-shadow: 0 10px 0 #9c1c36; cursor: pointer; transition: transform 90ms, box-shadow 90ms; }
+#start:hover { filter: brightness(1.08); }
+#start:active, #start:disabled { transform: translateY(8px); box-shadow: 0 2px 0 #9c1c36; }
+#start:disabled { opacity: 0.75; cursor: default; }
+#todo { font-size: clamp(18px, 3.2vmin, 28px); }
+.small { font-weight: 500; opacity: 0.75; }
+#top { position: absolute; left: 18px; top: 18px; right: 84px; display: flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+#lights { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.light, #camera, #camera-name { display: inline-flex; align-items: center; gap: 9px; height: 40px; padding: 0 15px 0 11px; border-radius: 999px;
+  background: #120b1acc; font-size: 15px; letter-spacing: 0.04em; }
+#camera, #camera-name { padding: 0 15px; font: inherit; font-size: 14px; letter-spacing: 0; color: var(--paper); border: 0; max-width: min(300px, 60vw); }
+#camera-name { opacity: 0.85; display: block; line-height: 40px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+#camera { cursor: pointer; }
+.light i { width: 18px; height: 18px; border-radius: 50%; border: 3px solid #ffffff70; transition: background 120ms, border-color 120ms; }
+.light[data-state=off], .light[data-state=loading] { color: #ffffffb0; }
+.light[data-state=loading] i { border-color: #ffffff30; border-top-color: #fff; animation: spin 0.9s linear infinite; }
+.light[data-state=loading]::after { content: 'loading'; font-weight: 500; letter-spacing: 0; }
+.light[data-state=on] i { background: #2be3a4; border-color: #2be3a4; }
+#l-pulse[data-state=filling] i { border: 0; background: conic-gradient(var(--hot) calc(var(--p, 0) * 360deg), #ffffff40 0); }
+#l-pulse[data-state=beating] i { background: var(--hot); border-color: var(--hot); transform: scale(var(--beat, 1)); }
+#l-pulse[data-state=coasting] i { border-color: var(--hot); border-style: dashed; transform: scale(var(--beat, 1)); }
+#l-pulse[data-simulated=true]::after { content: 'simulated'; font-weight: 500; letter-spacing: 0; color: #ffc93c; }
+@keyframes spin { to { transform: rotate(1turn); } }
+#note, #error { padding: 9px 18px; border-radius: 999px; background: var(--paper); color: var(--ink); }
+#error { position: absolute; left: 50%; top: 74px; transform: translateX(-50%); width: max-content; max-width: 90vw; background: #ffd9d3; border-radius: 20px; }
+#help { position: fixed; right: 18px; top: 18px; width: 48px; height: 48px; font: inherit; font-size: 24px; color: var(--ink);
+  background: var(--paper); border: 0; border-radius: 50%; cursor: pointer; z-index: 2; }
+:focus-visible { outline: 4px solid #4b9dff; outline-offset: 3px; }
+#info { position: fixed; right: 0; top: 0; bottom: 0; width: min(420px, 100vw); overflow: auto; padding: 24px 24px 40px;
+  background: #1d1328f2; font-size: 15px; }
+#info h2 { font-size: 22px; line-height: 1.2; margin: 6px 60px 18px 0; }
+#info dt { color: #ffc93c; }
+#info dd { margin: 0 0 10px; font-weight: 500; }
+#keys { margin: 14px 0; font-weight: 500; }
+#readout { margin-top: 20px; padding-top: 16px; border-top: 2px solid #fff3; font: 500 12px/1.5 ui-monospace, Menlo, monospace; }
+#readout dt { color: #ffffffa0; }
+#readout dd { margin-bottom: 6px; white-space: pre-wrap; }

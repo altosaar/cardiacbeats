@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>pulsekit: your heart is the drummer's foot</title>
+  <meta name="description" content="Your heartbeat, read by the camera, plays the kick drum. Your face plays the rest of the kit.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 28C4 19 3 13 3 10a7 7 0 0 1 13-3 7 7 0 0 1 13 3c0 3-1 9-13 18z' fill='%23ff3b5c'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="stage">
+    <div id="picture">
+      <video id="video" playsinline muted></video>
+      <canvas id="canvas"></canvas>
+    </div>
+    <div id="intro">
+      <h1>pulsekit</h1>
+      <button id="start">START</button>
+      <p id="todo">Your heart plays the kick. Raise your eyebrows, blink, pop your mouth.</p>
+      <p class="small">The video never leaves this device.</p>
+    </div>
+    <div id="top" hidden>
+      <div id="lights">
+        <span class="light" id="l-face" data-state="off"><i></i>FACE</span>
+        <span class="light" id="l-pulse" data-state="off"><i></i>PULSE</span>
+        <select id="camera" aria-label="Camera" hidden></select>
+        <span id="camera-name" hidden></span>
+      </div>
+      <p id="note" role="status" hidden></p>
+    </div>
+    <p id="error" role="alert" hidden></p>
+  </main>
+  <button id="help" aria-label="What makes which sound?" aria-expanded="false" aria-controls="info">?</button>
+  <aside id="info" hidden>
+    <h2>Your heart is the drummer's foot. Your face plays the rest</h2>
+    <dl>
+      <dt>Your heartbeat</dt><dd>The kick drum, and the tempo of the whole band. Stand up and sit down, and listen to it speed up</dd>
+      <dt>Raise your eyebrows</dt><dd>Snare</dd>
+      <dt>Blink</dt><dd>Hi-hat. The harder you blink, the louder</dd>
+      <dt>Wink and hold</dt><dd>Open hi-hat, until the eye opens</dd>
+      <dt>Smile</dt><dd>Clap</dd>
+      <dt>Make a kiss</dt><dd>Rim click</dd>
+      <dt>Open your mouth</dt><dd>Wah: the bass and the tail of your heartbeat open with it. Pop it open fast for a tom, deeper the wider</dd>
+      <dt>Turn your head a little</dt><dd>The kit moves with you: darker left, brighter right. Turn it far and the camera loses your pulse</dd>
+      <dt>Play in time with your own pulse</dt><dd>Each hit gains a layer. Four in a row and everything turns gold</dd>
+      <dt>Heart above its resting rate</dt><dd>The bed tightens. Below it, it falls into half-time. Your resting rate is learned from the first 30 seconds</dd>
+      <dt>A hollow heart</dt><dd>The camera has lost your pulse and the beat goes on from memory. Hold still and face a light</dd>
+    </dl>
+    <p id="keys" hidden>Keys: J snare, H hat, G open hat (hold), K clap, L rim, F tom, space opens the mouth. The mouse turns the head. Or press the pads.</p>
+    <dl id="readout"></dl>
+  </aside>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

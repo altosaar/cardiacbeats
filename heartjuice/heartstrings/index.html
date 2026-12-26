@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>heartstrings</title>
+  <meta name="description" content="You choose the notes. Your heart plays them.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23120f0d'/%3E%3Cpath d='M7 4v24M25 4v24' stroke='%23fff1dc' stroke-width='2' fill='none' stroke-linecap='round'/%3E%3Cpath d='M16 23C8 17 10 10 16 14c6-4 8 3 0 9' fill='%23ff5c62'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="stage">
+    <video id="video" playsinline muted aria-hidden="true"></video>
+    <canvas id="strings" aria-label="Eight strings over your mirrored picture"></canvas>
+    <div id="intro">
+      <button id="start">START</button>
+      <p>You choose the notes. Your heart plays them.</p>
+      <p class="small">The camera's picture never leaves this device.</p>
+    </div>
+    <div id="top" hidden>
+      <div id="lights">
+        <span class="light" id="light-face" data-state="loading"><i></i>FACE<small></small></span>
+        <span class="light" id="light-hands" data-state="loading"><i></i>HANDS<small></small></span>
+        <span class="light" id="light-pulse" data-state="loading"><i></i>PULSE<small></small></span>
+        <span id="camera"><span id="camera-name"></span><select id="camera-menu" aria-label="Camera" hidden></select></span>
+      </div>
+      <p id="note" role="status" hidden></p>
+    </div>
+  </main>
+  <button id="help" aria-label="What can I do?" aria-expanded="false" aria-controls="info">?</button>
+  <aside id="info" hidden>
+    <h1>Heartstrings</h1>
+    <p>Your camera reads your pulse from the colour of your face. Each heartbeat plucks one of the strings you have chosen, in the order you chose them.</p>
+    <p><strong>Try it:</strong> Stand up and sit down, and listen to it speed up.</p>
+    <dl id="moves">
+      <dt>Draw a fingertip through a string</dt><dd>It rings, and your heart takes it up.</dd>
+      <dt>Draw it through again</dt><dd>It rings, and your heart lets it go.</dd>
+      <dt>Sweep across three strings or more</dt><dd>All of them are taken up, or all let go.</dd>
+      <dt>Pinch a chosen string and pull</dt><dd>While you hold it, your heart plays it twice.</dd>
+      <dt>Hold an open palm still</dt><dd>Everything is let go. Your heart goes on knocking.</dd>
+      <dt>Leave four strings or more to play</dt><dd>After two rounds a golden chord blooms, then climbs.</dd>
+    </dl>
+    <p>Keep your hands beside your face: a covered or moving face is hard to read.</p>
+    <p>Without a camera: <a href="?input=pointer">play with the mouse</a> and a simulated pulse. Hold the button to pinch. Keys 1 to 8 pluck the strings.</p>
+    <dl id="readout"></dl>
+    <p class="small">Sound by SuperCollider (SuperSonic, Sam Aaron), pulse by ME-rPPG, face and hands by MediaPipe. Everything runs in this page.</p>
+  </aside>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>
