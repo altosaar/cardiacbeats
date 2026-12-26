@@ -1,0 +1,117 @@
+/* A dark plum stage, soft and round; the drawing brings the colour */
+:root {
+  --rose: #ffb0c8;
+  --cream: #ffeec4;
+  --ink: #160e22;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+
+body {
+  background: var(--ink);
+  color: var(--cream);
+  font: 500 18px/1.45 ui-rounded, "SF Pro Rounded", "Nunito", system-ui, sans-serif;
+  overflow: hidden;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+  background: radial-gradient(circle at 50% 45%, #33214a, var(--ink) 70%);
+}
+
+#video, #overlay { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+/* Mirrored; dimmed and a little washed out, so that the drawing reads */
+#video {
+  object-fit: cover;
+  transform: scaleX(-1);
+  filter: brightness(0.5) saturate(0.6);
+  opacity: 0;
+  transition: opacity 1.2s;
+}
+.live #video { opacity: 1; }
+#overlay { pointer-events: none; }
+
+#intro {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  padding: 24px;
+  text-align: center;
+}
+#intro p { max-width: 24em; text-wrap: balance; }
+.small { font-size: 15px; opacity: 0.75; }
+
+button {
+  font: inherit;
+  color: var(--ink);
+  background: var(--rose);
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+}
+button:focus-visible, a:focus-visible { outline: 3px solid var(--cream); outline-offset: 3px; }
+#start { font-size: 26px; font-weight: 700; letter-spacing: 0.06em; padding: 18px 44px; transition: transform 0.15s; }
+#start:hover { transform: scale(1.05); }
+#start:disabled { opacity: 0.5; }
+a { color: var(--rose); }
+
+#note {
+  position: absolute;
+  left: 50%;
+  bottom: 28px;
+  transform: translateX(-50%);
+  width: max-content;
+  max-width: 90%;
+  padding: 10px 20px;
+  border-radius: 24px;
+  background: rgb(22 14 34 / 0.85);
+}
+
+#help {
+  position: fixed;
+  z-index: 2;
+  top: 16px;
+  left: 16px;
+  width: 44px;
+  height: 44px;
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--cream);
+  background: rgb(255 238 196 / 0.16);
+}
+
+#info {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  overflow-y: auto;
+  padding: 76px max(24px, calc(50vw - 420px)) 32px;
+  background: rgb(22 14 34 / 0.92);
+  display: grid;
+  gap: 24px;
+  align-content: start;
+}
+dl { display: grid; grid-template-columns: minmax(12em, 2fr) 3fr; gap: 8px 24px; }
+dt { color: var(--rose); }
+#readout { font-size: 15px; font-variant-numeric: tabular-nums; }
+
+body:not(.pointer) .pointer-only, .pointer .camera-only { display: none; }
+
+@media (max-width: 640px) {
+  dl { grid-template-columns: 1fr; gap: 2px; }
+  dd { margin-bottom: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #start, #video { transition: none; }
+}

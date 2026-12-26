@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>aah</title>
+  <meta name="description" content="Open your mouth and a voice sings. You do not have to.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='15' fill='%23160e22'/%3E%3Cellipse cx='16' cy='16' rx='7' ry='9' fill='none' stroke='%23ffb0c8' stroke-width='4'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main id="stage">
+    <video id="video" playsinline muted></video>
+    <canvas id="overlay" aria-hidden="true"></canvas>
+    <div id="intro">
+      <button id="start">START</button>
+      <p class="camera-only">Open your mouth and a voice sings. Tip your head to change the note.</p>
+      <p class="pointer-only">Press and hold to sing. Move up and down to change the note.</p>
+      <p class="small camera-only">No video leaves this device.</p>
+    </div>
+    <p id="note" role="status" hidden></p>
+  </main>
+  <button id="help" aria-label="What is this?" aria-expanded="false" aria-controls="info">?</button>
+  <aside id="info" hidden>
+    <dl id="gestures">
+      <dt>Open your mouth</dt><dd>A voice sings. The wider the mouth, the louder and brighter the voice</dd>
+      <dt>Shut it</dt><dd>The voice closes with an “m”, and its echo stays in the hall</dd>
+      <dt>Round your lips, or smile</dt><dd>The voice sings “oo”, or “ee”</dd>
+      <dt>Tip your head back, or your chin down</dt><dd>The note goes up the ladder, or down</dd>
+      <dt>Raise your eyebrows</dt><dd>Two more singers join</dd>
+      <dt>Tilt your head to a shoulder</dt><dd>The voice trembles (vibrato)</dd>
+      <dt>Turn your head</dt><dd>The voice moves to that side</dd>
+      <dt>Hold one note for two seconds</dt><dd>The note blooms: an octave joins, the hall grows, and a bell rings every second</dd>
+    </dl>
+    <p class="pointer-only">With the mouse: hold the button to open the mouth, and use the wheel to set how wide. Up and down moves the head, left is “oo”, right is “ee”. Shift raises the eyebrows, and the left and right arrow keys tilt the head.</p>
+    <dl id="readout"></dl>
+    <p class="small">Sound: SuperCollider, by way of SuperSonic by Sam Aaron. Face: MediaPipe. Everything runs in this page; no video leaves the device.</p>
+  </aside>
+  <script type="module" src="src/main.js"></script>
+</body>
+</html>

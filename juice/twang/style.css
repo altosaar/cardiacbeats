@@ -1,0 +1,118 @@
+/* Neon on black: the camera dimmed to a third behind the canvas */
+:root {
+  --hot: #ff2d78;
+  color-scheme: dark;
+}
+
+* { box-sizing: border-box; margin: 0; }
+[hidden] { display: none !important; }
+
+body {
+  background: #000;
+  color: #fff;
+  font: 400 17px/1.45 ui-rounded, "SF Pro Rounded", system-ui, sans-serif;
+  overflow: hidden;
+}
+
+#stage {
+  position: fixed;
+  inset: 0;
+  overflow: hidden;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+#video, #picture {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+#video {
+  object-fit: cover;
+  transform: scaleX(-1);
+  filter: brightness(0.33) saturate(0.7);
+  opacity: 0;
+  transition: opacity 1.2s;
+}
+
+.live #video { opacity: 1; }
+.pointer.started { cursor: crosshair; }
+
+#welcome {
+  position: absolute;
+  inset: 52% 0 auto;
+  text-align: center;
+  font-size: clamp(18px, 2.4vw, 30px);
+  transition: opacity 0.25s;
+}
+
+#welcome p { margin-top: 0.8em; }
+#welcome .small { font-size: 0.62em; opacity: 0.65; }
+.started #welcome { opacity: 0; pointer-events: none; visibility: hidden; transition: opacity 0.25s, visibility 0s 0.25s; }
+
+button {
+  font: inherit;
+  color: #fff;
+  background: rgb(0 0 0 / 0.5);
+  border: 2px solid var(--hot);
+  cursor: pointer;
+}
+
+button:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
+
+#start {
+  font-size: 1.5em;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  padding: 0.55em 1.5em;
+  border-radius: 2em;
+  box-shadow: 0 0 24px rgb(255 45 120 / 0.55), inset 0 0 18px rgb(255 45 120 / 0.35);
+}
+
+#start:hover { background: var(--hot); }
+
+#note {
+  position: absolute;
+  left: 20px;
+  right: 20px;
+  bottom: 18px;
+  opacity: 0.75;
+}
+
+#help {
+  position: absolute;
+  z-index: 2;
+  top: 16px;
+  right: 16px;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border-color: rgb(255 255 255 / 0.4);
+}
+
+#info {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  overflow-y: auto;
+  touch-action: auto;
+  user-select: text;
+  -webkit-user-select: text;
+  padding: 28px max(24px, calc(50vw - 420px)) 40px;
+  background: rgb(0 0 0 / 0.88);
+}
+
+h1, h2 { font-size: 1.5em; margin-bottom: 0.6em; color: var(--hot); }
+h2 { font-size: 1em; margin-top: 1.8em; }
+#info p { margin-top: 1.2em; }
+a { color: inherit; }
+
+dl { display: grid; grid-template-columns: minmax(9em, 2fr) 5fr; }
+dt, dd { padding: 7px 12px 7px 0; border-top: 1px solid rgb(255 255 255 / 0.16); }
+dt { font-weight: 600; }
+dd { opacity: 0.85; font-variant-numeric: tabular-nums; }
+
+#log { margin-top: 1em; opacity: 0.6; font-size: 13px; white-space: pre-wrap; }
