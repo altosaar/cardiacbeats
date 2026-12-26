@@ -72,8 +72,13 @@ camera ─► hand-worker.js ───► gestures.js (the ladder)              
   `roi.js`, `capture.js`, `beats.js` (the gate).
 - **`face-worker.js` is our own**, because the root's sends neither the lip
   scores nor the lips' outline. It cuts the same crop with the same code.
-- **The face's frames come first.** One frame waits when the face worker is
-  busy; the hand worker rests for 300 ms after that happens.
+- **Every frame goes to both workers.** Each takes the newest one when it is
+  free. The hand gives way only when the face has two frames to do already, and
+  never twice running, so it gets at least every other frame. An earlier rule
+  rested the hand whenever the face worker was busy; on a slow machine that is
+  nearly always, and the hand was looked for 2.5 times a second.
+- **The HAND light** is dashed and says "looking" until a hand is found; the
+  readout under "?" has the looks per second.
 - **`so_pulse`** gets each beat as a stamped bundle and writes the pulse wave,
   the running count of beats (the vibrato's phase) and the depth to control
   buses, which the other synths read. A wave that comes early starts from
@@ -93,8 +98,12 @@ Build the SynthDefs with
 node --test 'heartjuice/heartsong/test/*.test.mjs'   # gestures, heart, mapping
 node heartjuice/heartsong/test/sound.mjs             # the sound, recorded in Chrome (needs ffmpeg)
 node heartjuice/heartsong/test/page.mjs              # pointer, strong.y4m, two cameras, a recorded person
+node heartjuice/heartsong/test/looks.mjs             # how often the hand is looked for (uses heartsling's drawn hand)
 node heartjuice/heartsong/test/singing.mjs           # the reading while a mouth opens (needs the PURE recordings)
 ```
+
+Run them one at a time, with nothing else running: a busy machine changes what
+they measure.
 
 ## Measured
 
@@ -109,7 +118,7 @@ In headless Chrome on a Mac that other work kept busy, December 2026.
 | 60 to 90 BPM and back | all of it within three beats, no click; level +0.5 dB on average over the first three beats, single changes up to 1 dB (2.7 dB once, in an earlier run) |
 | The heartbeat against its stamp | within 3 ms, 12 beats |
 | On `strong.y4m` (72 BPM) | shown 74, thumps at 72.7, heard within 3 ms of the predicted beats |
-| Face frames lost, the hand model at its busiest | 0 of 360 |
+| Face frames lost, a hand looked for in every frame | 0 of 360 |
 | 20 s played, with a pulse | −16.8 LUFS, −4.2 dBTP; above 250 Hz −17.0 |
 | Only the heart and its drone | about −28 LUFS |
 | Face to sound command / to sound | 0.02 ms (0.5 at most) / 4 to 9 ms, and the output's latency |
@@ -120,6 +129,20 @@ In headless Chrome on a Mac that other work kept busy, December 2026.
 The swell is the difference between the highest and lowest 20 ms of the
 averaged beat. Noise alone makes that larger than zero, so "no pulse" is
 measured as the level's movement at the heart's rate, over 38 s.
+
+**Looks for the hand, a second** (`looks.mjs`, load 5 to 7):
+
+| | Before | Now | Face frames lost, now |
+|---|---|---|---|
+| A drawn hand in sight | 30.0 | 30.0 | 0 of 360 |
+| The same, the face worker taking 36 ms a frame | 2.5 | 27.3 | 32 of 360, as before: 36 ms is longer than a frame |
+| The same at 1280×720, the face worker taking 25 ms | 30.0 | 30.0 | 0 of 360 |
+| The hand gone for 3 s at a time | 12.7 | 29.8 | 0 of 360 |
+| A recorded person, no hand | 8.5 | 30.0 | 0 of 360 |
+| `strong.y4m`, no hand | 6.6 | 26.1 | 0 of 360 |
+
+The drawn hand is alone on a grey picture, so a real face and a hand have not
+been in the same picture; the slowed face worker stands in for the face's work.
 
 **How the reading holds while a mouth opens.** Not known from a real singer.
 With the pulse model's input disturbed as an opening mouth might, 2 s of every

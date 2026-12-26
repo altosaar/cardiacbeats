@@ -193,15 +193,13 @@ async function strongPart() {
   const throb = got.beats.slice(4, -2).map(b => level(b.at, b.at + 0.08) - level(b.at + 0.7, b.at + 0.8)).sort((a, b) => a - b);
   add('strong.y4m: the drone throbs with it', throb[throb.length >> 1] > 3, `${throb[throb.length >> 1].toFixed(1)} dB (median)`);
   console.log('strong', JSON.stringify(got.perf));
-  // The hand model at its busiest: the face must still get its frames
+  // The hand is looked for in every frame it can be: the face must still get its own
   const frames = await page.evaluate(async () => {
     const {perf, heart} = window.heartsong, a = {...perf};
-    perf.handsAlways = true;
     await new Promise(ok => setTimeout(ok, 12000));
-    perf.handsAlways = false;
     return {frames: perf.frames - a.frames, lost: perf.dropped - a.dropped, hands: perf.hands - a.hands, bpm: heart.status.bpm, ms: perf.handMs};
   });
-  add('strong.y4m: a hand always in sight costs the face under 2 % of its frames, and the rate nothing', frames.lost <= 0.02 * frames.frames && Math.abs(frames.bpm - 72) <= 3, `${frames.lost} of ${frames.frames} lost; ${frames.hands} looks for hands at ${frames.ms.toFixed(0)} ms; ${frames.bpm.toFixed(1)} BPM`);
+  add('strong.y4m: looking for a hand all the time costs the face under 2 % of its frames, and the rate nothing', frames.lost <= 0.02 * frames.frames && frames.hands >= 15 * 12 && Math.abs(frames.bpm - 72) <= 3, `${frames.lost} of ${frames.frames} lost; ${frames.hands} looks for hands at ${frames.ms.toFixed(0)} ms; ${frames.bpm.toFixed(1)} BPM`);
   // The camera covered: the page is told of no face, as the workers would
   await page.evaluate(() => {
     const {source} = window.heartsong.heart, sample = source.sample.bind(source), {singer} = window.heartsong, push = singer.push.bind(singer);

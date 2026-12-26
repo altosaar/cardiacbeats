@@ -121,6 +121,8 @@ a { color: var(--rose); }
 #lights [data-state="loading"] b { opacity: 0.5; }
 #lights [data-state="loading"] b::after { content: " loading"; letter-spacing: 0; }
 #lights [data-state="loading"] i { border-style: dotted; }
+#light-hand[data-state="looking"] b::after { content: " looking"; font-weight: 400; letter-spacing: 0; }
+#light-hand[data-state="looking"] i { border-style: dashed; }
 #lights [data-state="reading"] i { background: conic-gradient(var(--cream) calc(var(--fill) * 360deg), transparent 0); }
 #lights [data-state="beating"] i { background: var(--blood); border-color: var(--blood); }
 #lights [data-state="coasting"] i { border-color: var(--blood); }

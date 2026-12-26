@@ -26,10 +26,7 @@ import {Pointer} from './pointer.js';
 import {View} from './view.js';
 import {INDEX_TIP} from './mesh.js';
 
-const HAND_IDLE_MS = 100;        // between looks for a hand while none is in sight
-const HAND_KEEP_MS = 600;        // every frame goes on this long after one was last seen
-const BEHIND_MS = 300;          // the hand worker rests this long after the face worker has missed a frame
-const HAND_LEAST_MS = 400;       // but looks this often, whatever happens
+const HAND_SEEN_MS = 300;        // a hand is in sight this long after it was last found
 const MISSING_MS = 3000;         // before a line says what is missing
 const DARK = 0.16;               // a face, or a picture, darker than this (0..1)
 const TRY_AFTER_MS = 60000, TRY_FOR_MS = 12000;   // of beating: "stand up and sit down"
@@ -45,11 +42,11 @@ let sound = null, audio = null, started = false, live = false, injected = false;
 let faceWorker = null, modelWorker = null, handWorker = null;
 let faceReady = byPointer, modelReady = byPointer, handReady = byPointer, faceBusy = false, handBusy = false;
 let waiting = null;              // the frame that waits while the face worker is busy: one, the newest
-let handSeenAt = -Infinity, handTriedAt = -Infinity, behindAt = -Infinity, light = 0.5;
+let handNext = null, gaveWay = false;   // the newest frame, for when the hand worker is free; whether it did without the last one
+const looks = [];                // when the last second's looks for a hand came back
+let handSeenAt = -Infinity, light = 0.5;
 const due = [];                  // beats whose rewards are still to be asked for
-const perf = {faceMs: 0, modelMs: 0, handMs: 0, fps: 0, handleMs: 0, handleMaxMs: 0, sinceCaptureMs: 0, lastFrame: null, frames: 0, dropped: 0, late: 0, beats: 0, hands: 0,
-  handsAlways: false,            // for the tests: as if a hand were always in sight
-  errors: []};
+const perf = {faceMs: 0, modelMs: 0, handMs: 0, fps: 0, handleMs: 0, handleMaxMs: 0, sinceCaptureMs: 0, lastFrame: null, frames: 0, dropped: 0, late: 0, beats: 0, hands: 0, yielded: 0, errors: []};
 const follow = (k, v, a = 0.1) => { perf[k] += a * (v - perf[k]); };
 
 document.body.classList.toggle('pointer', byPointer);
@@ -180,6 +177,10 @@ function startHands() {
     handBusy = false;
     follow('handMs', data.ms);
     perf.hands++;
+    const now = performance.now();
+    looks.push(now);
+    while (looks[0] < now - 1000) looks.shift();
+    if (handNext) { const next = handNext; handNext = null; lookForHand(next); }
     if (!injected && !document.hidden) onHand(data);
   });
   handWorker.postMessage({type: 'init'});
@@ -190,23 +191,34 @@ function sendFace(frame) {
   faceWorker.postMessage({type: 'frame', ...frame}, [frame.bitmap]);
 }
 
-// Every frame to the face worker, for the pulse, also out of sight; the hand
-// worker takes what frames it can, fewer while no hand is there
+// One look at a time, and next the newest frame: waiting for the frame after
+// the look would halve the looks, for one takes about as long as a frame
+function lookForHand(frame) {
+  if (handBusy) { handNext?.bitmap.close(); handNext = frame; return; }
+  handBusy = true;
+  handWorker.postMessage({type: 'frame', ...frame}, [frame.bitmap]);
+}
+
+// Every frame is for both workers; for the face, whose pulse needs them all,
+// also out of sight. The hand gives way only when the face has two frames to
+// do already, and never twice running: however slow the face worker, the hand
+// gets every other frame. (That the face is busy says nothing: on many a
+// machine it is, whenever a frame comes)
 function onFrame({captureTime: t}) {
   if (!faceReady) return;
   perf.frames++;
-  const now = performance.now();
-  if (faceBusy) behindAt = now;
-  // The pulse needs every frame of the face: hands take what is left
-  const every = now - behindAt < BEHIND_MS ? HAND_LEAST_MS : perf.handsAlways || now - handSeenAt < HAND_KEEP_MS ? 0 : HAND_IDLE_MS;
-  const hand = handReady && !handBusy && !document.hidden && now - handTriedAt >= every;
-  if (hand) [handBusy, handTriedAt] = [true, now];
-  createImageBitmap(video).then(bitmap => {
-    if (hand) handWorker.postMessage({type: 'frame', t, bitmap});       // a copy
+  const wanted = handReady && !document.hidden;
+  gaveWay = wanted && faceBusy && waiting !== null && !gaveWay;
+  if (gaveWay) perf.yielded++;
+  const forHand = wanted && !gaveWay;
+  createImageBitmap(video).then(async bitmap => {
+    // The video is read once; the hand gets a copy
+    const copy = forHand ? await createImageBitmap(bitmap).catch(() => null) : null;
+    if (copy) lookForHand({t, bitmap: copy});
     if (!faceBusy) return sendFace({t, bitmap});
     if (waiting) { perf.dropped++; waiting.bitmap.close(); }
     waiting = {t, bitmap};
-  }, () => { perf.dropped++; if (hand) handBusy = false; });
+  }, () => { perf.dropped++; });
 }
 
 const cameras = new Cameras(video, $('camera'), {failed: e => fail(`That camera did not open (${e.message}).`)});
@@ -289,7 +301,7 @@ function shine(el, state, words) {
 function drawLights(now) {
   const {phase, fill, bpm, simulated} = heart.status, s = singer.state;
   shine(lights.face, !faceReady ? 'loading' : s.seen ? 'on' : 'off', 'FACE');
-  shine(lights.hand, !handReady ? 'loading' : now - handSeenAt < 300 ? 'on' : 'off', 'HAND');
+  shine(lights.hand, !handReady ? 'loading' : now - handSeenAt < HAND_SEEN_MS ? 'on' : live && !byPointer && !injected ? 'looking' : 'off', 'HAND');
   const word = simulated ? 'SIMULATED PULSE' : 'PULSE';
   shine(lights.pulse, !modelReady ? 'loading' : phase, bpm ? `${word} ${Math.round(bpm)}` : word);
   const mark = lights.pulse.querySelector('i');
@@ -359,6 +371,7 @@ function loop() {
     ['Mouth', `${n(s.jaw)} above rest, open ${n(s.open)}${s.singing ? ', singing' : ''}`],
     ['Vowel', `${n(s.vowel)} (−1 oo, 0 ah, 1 ee)`],
     ['Hand', `${s.hand ? `at ${n(s.place + 1)} on the ${s.side > 0 ? 'right' : 'left'}` : 'not at the ladder'}; rung ${s.rung + 1} of 7`],
+    ['Looks for a hand', byPointer ? 'none: the pointer plays' : `${looks.filter(t => t > now - 1000).length} per second, ${now - handSeenAt < HAND_SEEN_MS ? 'found' : 'looking'}; ${perf.yielded} frames left to the face`],
     ['Eyebrows', `${n(s.brow)}${s.choir ? ', choir' : ''}`],
     ['Held', `${s.held} beats${s.blooming ? ', in bloom' : ''}`],
     ['Camera', byPointer ? 'not used' : `exposure ${cameras.exposure}; brightness ${n(light)}`],
